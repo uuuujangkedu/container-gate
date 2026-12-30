@@ -260,10 +260,12 @@
         <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
           <div class="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Masuk (IN)</div>
           <div id="statIn" class="text-2xl font-bold font-mono text-emerald-700 mt-0.5">0</div>
+          <div id="statInBreakdown" class="text-[11px] font-mono text-emerald-700/80 mt-0.5">0x20' | 0x40'</div>
         </div>
         <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
           <div class="text-[11px] font-semibold uppercase tracking-wide text-blue-700">Keluar (OUT)</div>
           <div id="statOut" class="text-2xl font-bold font-mono text-blue-700 mt-0.5">0</div>
+          <div id="statOutBreakdown" class="text-[11px] font-mono text-blue-700/80 mt-0.5">0x20' | 0x40'</div>
         </div>
         <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
           <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Ukuran 20'</div>
@@ -286,10 +288,10 @@
       <!-- Filter Bar -->
       <section aria-label="Filter dan pencarian" class="bg-white border border-slate-200 rounded-xl p-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-          <div class="lg:col-span-3">
+          <div class="lg:col-span-2">
             <div class="flex items-center justify-between mb-1">
               <label for="filterDate" class="text-xs font-semibold text-slate-700">Tanggal Shift</label>
-              <button id="clearDateBtn" type="button" class="text-xs font-semibold text-cargo-600 hover:underline">Semua tanggal</button>
+              <button id="clearDateBtn" type="button" class="text-xs font-semibold text-cargo-600 hover:underline">Semua</button>
             </div>
             <input
               id="filterDate"
@@ -308,6 +310,15 @@
           </div>
 
           <div class="lg:col-span-2">
+            <label for="filterDirection" class="block text-xs font-semibold text-slate-700 mb-1">Arah</label>
+            <select id="filterDirection" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">
+              <option value="ALL">Semua Arah</option>
+              <option value="IN">Masuk (IN)</option>
+              <option value="OUT">Keluar (OUT)</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
             <label for="filterStatus" class="block text-xs font-semibold text-slate-700 mb-1">Status Input</label>
             <select id="filterStatus" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">
               <option value="ALL">Semua Status</option>
@@ -316,7 +327,7 @@
             </select>
           </div>
 
-          <div class="lg:col-span-5">
+          <div class="lg:col-span-4">
             <label for="searchInput" class="block text-xs font-semibold text-slate-700 mb-1">Cari Nopol / No. Kontainer / Petugas</label>
             <div class="flex gap-2">
               <input

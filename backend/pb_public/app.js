@@ -47,7 +47,9 @@
     statTotal: document.getElementById('statTotal'),
     statUnprocessed: document.getElementById('statUnprocessed'),
     statIn: document.getElementById('statIn'),
+    statInBreakdown: document.getElementById('statInBreakdown'),
     statOut: document.getElementById('statOut'),
+    statOutBreakdown: document.getElementById('statOutBreakdown'),
     stat20: document.getElementById('stat20'),
     stat40: document.getElementById('stat40'),
     statFl: document.getElementById('statFl'),
@@ -56,6 +58,7 @@
     filterDate: document.getElementById('filterDate'),
     clearDateBtn: document.getElementById('clearDateBtn'),
     filterShift: document.getElementById('filterShift'),
+    filterDirection: document.getElementById('filterDirection'),
     filterStatus: document.getElementById('filterStatus'),
     searchInput: document.getElementById('searchInput'),
     resetFiltersBtn: document.getElementById('resetFiltersBtn'),
@@ -200,12 +203,14 @@
   function getFilteredTransactions() {
     const selectedDate = el.filterDate.value.trim();
     const selectedShift = el.filterShift.value;
+    const selectedDirection = el.filterDirection ? el.filterDirection.value : 'ALL';
     const selectedStatus = el.filterStatus.value;
     const query = el.searchInput.value.trim().toLowerCase();
 
     return state.transactions.filter((tx) => {
       if (selectedDate && tx.shift_date !== selectedDate) return false;
       if (selectedShift !== 'ALL' && tx.shift_type !== selectedShift) return false;
+      if (selectedDirection !== 'ALL' && tx.direction !== selectedDirection) return false;
       if (selectedStatus === 'PENDING' && tx.is_processed_by_planner) return false;
       if (selectedStatus === 'DONE' && !tx.is_processed_by_planner) return false;
 
@@ -229,32 +234,42 @@
   }
 
   function updateSummaryStats(rows) {
-    let inCount = 0;
-    let outCount = 0;
+    let in20 = 0;
+    let in40 = 0;
+    let out20 = 0;
+    let out40 = 0;
     let unprocessed = 0;
-    let size20 = 0;
-    let size40 = 0;
     let flCount = 0;
     let mtCount = 0;
 
     for (const tx of rows) {
-      if (tx.direction === 'IN') inCount++;
-      else if (tx.direction === 'OUT') outCount++;
       if (!tx.is_processed_by_planner) unprocessed++;
 
       const items = state.containersByTx.get(tx.id) || [];
       for (const c of items) {
-        if (c.size_feet === "20'") size20++;
-        else if (c.size_feet === "40'") size40++;
+        if (tx.direction === 'IN') {
+          if (c.size_feet === "20'") in20++;
+          else if (c.size_feet === "40'") in40++;
+        } else if (tx.direction === 'OUT') {
+          if (c.size_feet === "20'") out20++;
+          else if (c.size_feet === "40'") out40++;
+        }
         if (c.load_status === 'FL') flCount++;
         else if (c.load_status === 'MT') mtCount++;
       }
     }
 
+    const inCount = in20 + in40;
+    const outCount = out20 + out40;
+    const size20 = in20 + out20;
+    const size40 = in40 + out40;
+
     el.statTotal.textContent = String(rows.length);
     el.statUnprocessed.textContent = String(unprocessed);
     el.statIn.textContent = String(inCount);
+    if (el.statInBreakdown) el.statInBreakdown.textContent = `${in20}x20' | ${in40}x40'`;
     el.statOut.textContent = String(outCount);
+    if (el.statOutBreakdown) el.statOutBreakdown.textContent = `${out20}x20' | ${out40}x40'`;
     el.stat20.textContent = String(size20);
     el.stat40.textContent = String(size40);
     el.statFl.textContent = String(flCount);
@@ -942,11 +957,13 @@
     renderBoard();
   });
   el.filterShift.addEventListener('change', renderBoard);
+  if (el.filterDirection) el.filterDirection.addEventListener('change', renderBoard);
   el.filterStatus.addEventListener('change', renderBoard);
   el.searchInput.addEventListener('input', renderBoard);
   el.resetFiltersBtn.addEventListener('click', () => {
     el.filterDate.value = getTodayDateString();
     el.filterShift.value = 'ALL';
+    if (el.filterDirection) el.filterDirection.value = 'ALL';
     el.filterStatus.value = 'ALL';
     el.searchInput.value = '';
     renderBoard();

@@ -522,7 +522,7 @@ fun DashboardScreen(
 
             item {
                 ShiftSummaryCard(
-                    transactions = transactions,
+                    transactions = filteredTransactions,
                     onSwitchShift = { showShiftDialog = true },
                     onExportCsv = {
                         val shift = activeShift
@@ -736,12 +736,24 @@ private fun ShiftSummaryCard(
     onSwitchShift: () -> Unit,
     onExportCsv: () -> Unit
 ) {
-    val total = transactions.size
-    val inCount = transactions.count { it.transaction.direction == DirectionType.IN }
-    val outCount = transactions.count { it.transaction.direction == DirectionType.OUT }
-    val allContainers = transactions.flatMap { it.containers }
-    val c20 = allContainers.count { it.sizeFeet == ContainerSize.FT_20 }
-    val c40 = allContainers.count { it.sizeFeet == ContainerSize.FT_40 }
+    val totalTrucks = transactions.size
+    val inContainers = transactions
+        .filter { it.transaction.direction == DirectionType.IN }
+        .flatMap { it.containers }
+    val outContainers = transactions
+        .filter { it.transaction.direction == DirectionType.OUT }
+        .flatMap { it.containers }
+    val allContainers = inContainers + outContainers
+
+    val inCount = inContainers.size
+    val outCount = outContainers.size
+    val in20 = inContainers.count { it.sizeFeet == ContainerSize.FT_20 }
+    val in40 = inContainers.count { it.sizeFeet == ContainerSize.FT_40 }
+    val out20 = outContainers.count { it.sizeFeet == ContainerSize.FT_20 }
+    val out40 = outContainers.count { it.sizeFeet == ContainerSize.FT_40 }
+
+    val c20 = in20 + out20
+    val c40 = in40 + out40
     val fl = allContainers.count { it.loadStatus == LoadStatus.FL }
     val mt = allContainers.count { it.loadStatus == LoadStatus.MT }
 
@@ -794,12 +806,34 @@ private fun ShiftSummaryCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                StatPill("Truk", total.toString(), GateColors.InkPrimary)
+                StatPill("Truk", totalTrucks.toString(), GateColors.InkPrimary)
                 StatPill("IN", inCount.toString(), GateColors.EmeraldText)
                 StatPill("OUT", outCount.toString(), GateColors.CobaltText)
                 StatPill("20'", c20.toString(), GateColors.InkPrimary)
                 StatPill("40'", c40.toString(), GateColors.InkPrimary)
                 StatPill("FL/MT", "$fl/$mt", GateColors.InkPrimary)
+            }
+
+            HorizontalDivider(color = GateColors.BorderSlate)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "IN: ${in20}x20' | ${in40}x40'",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GateColors.EmeraldText
+                )
+                Text(
+                    text = "OUT: ${out20}x20' | ${out40}x40'",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GateColors.CobaltText
+                )
             }
         }
     }
