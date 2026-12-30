@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path
+        name="gate_photos"
+        path="Pictures/gate_photos/" />
+    <external-files-path
+        name="shift_exports"
+        path="Documents/exports/" />
+    <cache-path
+        name="cache_files"
+        path="." />
+</paths>

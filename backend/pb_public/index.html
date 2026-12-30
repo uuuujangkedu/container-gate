@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ContainerGate OCR | Papan Monitoring Planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
+          },
+          colors: {
+            harbor: {
+              900: '#0F2942',
+              800: '#163A5C',
+              700: '#1F4E78',
+              50: '#F0F5FA',
+            },
+            cargo: {
+              600: '#C2410C',
+              700: '#9A3412',
+              50: '#FFF7ED',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+    }
+    body {
+      background-color: #F4F5F7;
+      color: #0F172A;
+    }
+    button:not(:disabled),
+    a[href],
+    select:not(:disabled),
+    label[for],
+    input[type="checkbox"]:not(:disabled),
+    input[type="date"]:not(:disabled) {
+      cursor: pointer;
+    }
+    button:disabled,
+    input:disabled,
+    select:disabled {
+      cursor: not-allowed;
+    }
+    :focus-visible {
+      outline: 2px solid #C2410C;
+      outline-offset: 2px;
+    }
+    .row-processed {
+      background-color: #F8FAFC;
+      opacity: 0.72;
+    }
+    .row-processed:hover {
+      opacity: 0.92;
+    }
+    @keyframes rowHighlight {
+      0% { background-color: #FFEDD5; }
+      100% { background-color: transparent; }
+    }
+    .row-new {
+      animation: rowHighlight 2.2s ease-out;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .row-new {
+        animation: none;
+      }
+      * {
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+  <script defer src="https://cdn.jsdelivr.net/npm/pocketbase@0.26.2/dist/pocketbase.umd.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- LOGIN VIEW -->
+  <main id="loginView" class="flex-1 flex items-center justify-center p-4 sm:p-6">
+    <div class="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+      <div class="bg-harbor-900 px-6 py-5 text-white border-b-4 border-cargo-600">
+        <p class="text-xs font-semibold tracking-wider uppercase text-slate-300">Operasional Gerbang Kontainer</p>
+        <h1 class="text-xl font-bold mt-1">ContainerGate OCR</h1>
+        <p class="text-sm text-slate-200 mt-1">Masuk dengan akun Planner atau Officer untuk memantau lalu lintas gerbang secara langsung.</p>
+      </div>
+
+      <form id="loginForm" class="p-6 space-y-4" novalidate>
+        <div id="loginError" role="alert" class="hidden rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"></div>
+
+        <div>
+          <label for="loginEmail" class="block text-sm font-semibold text-slate-800 mb-1.5">Email Tim</label>
+          <input
+            id="loginEmail"
+            name="email"
+            type="email"
+            required
+            autocomplete="username"
+            placeholder="planner@gate.rilah.site"
+            class="w-full min-h-[44px] rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-harbor-700"
+          />
+        </div>
+
+        <div>
+          <label for="loginPassword" class="block text-sm font-semibold text-slate-800 mb-1.5">Kata Sandi</label>
+          <input
+            id="loginPassword"
+            name="password"
+            type="password"
+            required
+            autocomplete="current-password"
+            placeholder="Masukkan kata sandi"
+            class="w-full min-h-[44px] rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-harbor-700"
+          />
+        </div>
+
+        <button
+          id="loginSubmitBtn"
+          type="submit"
+          class="w-full min-h-[44px] rounded-lg bg-cargo-600 hover:bg-cargo-700 active:bg-cargo-700 text-white font-semibold text-sm px-4 py-2.5 transition-colors disabled:opacity-60"
+        >
+          Masuk ke Papan Planner
+        </button>
+
+        <p class="text-xs text-slate-500 text-center pt-1">
+          Sesi tersimpan otomatis di browser ini sampai Anda menekan Keluar.
+        </p>
+      </form>
+    </div>
+  </main>
+
+  <!-- DASHBOARD VIEW -->
+  <div id="boardView" class="hidden flex-1 flex flex-col">
+    <!-- Top Operational Header -->
+    <header class="bg-harbor-900 text-white border-b-4 border-cargo-600 sticky top-0 z-30">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center font-mono font-bold text-sm shrink-0" aria-hidden="true">CG</div>
+          <div class="min-w-0">
+            <h1 class="text-base sm:text-lg font-bold leading-tight truncate">ContainerGate OCR</h1>
+            <div class="flex items-center gap-2 text-xs text-slate-300">
+              <span>Papan Planner Gerbang</span>
+              <span aria-hidden="true">/</span>
+              <span id="liveStatusBadge" class="inline-flex items-center gap-1.5 font-medium text-emerald-300">
+                <span id="liveStatusDot" class="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true"></span>
+                <span id="liveStatusText">Menyambung...</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="soundToggleBtn"
+            type="button"
+            aria-pressed="true"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15 inline-flex items-center gap-1.5 transition-colors"
+            title="Aktifkan atau matikan bunyi notifikasi saat truk baru masuk"
+          >
+            <span id="soundIcon" aria-hidden="true">Suara: Aktif</span>
+          </button>
+
+          <button
+            id="refreshBtn"
+            type="button"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15 transition-colors"
+          >
+            Muat Ulang
+          </button>
+
+          <button
+            id="exportCsvBtn"
+            type="button"
+            class="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-semibold text-white transition-colors"
+          >
+            Export CSV Shift
+          </button>
+
+          <div class="hidden sm:flex items-center gap-2 pl-2 ml-1 border-l border-white/20">
+            <div class="text-right leading-tight">
+              <div id="userNameDisplay" class="text-xs font-semibold text-white">Planner</div>
+              <div id="userRoleDisplay" class="text-[11px] text-slate-300 uppercase">planner</div>
+            </div>
+            <button
+              id="logoutBtn"
+              type="button"
+              class="min-h-[38px] px-3 py-1.5 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-slate-100 transition-colors"
+            >
+              Keluar
+            </button>
+          </div>
+
+          <button
+            id="logoutBtnMobile"
+            type="button"
+            class="sm:hidden min-h-[40px] px-3 py-1.5 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-slate-100"
+          >
+            Keluar
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+      <!-- Summary Strip -->
+      <section aria-label="Ringkasan transaksi shift" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Truk</div>
+          <div id="statTotal" class="text-2xl font-bold font-mono text-slate-900 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-amber-300 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Belum Diinput</div>
+          <div id="statUnprocessed" class="text-2xl font-bold font-mono text-amber-700 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Masuk (IN)</div>
+          <div id="statIn" class="text-2xl font-bold font-mono text-emerald-700 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-blue-700">Keluar (OUT)</div>
+          <div id="statOut" class="text-2xl font-bold font-mono text-blue-700 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Ukuran 20'</div>
+          <div id="stat20" class="text-2xl font-bold font-mono text-slate-900 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Ukuran 40'</div>
+          <div id="stat40" class="text-2xl font-bold font-mono text-slate-900 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Full (FL)</div>
+          <div id="statFl" class="text-2xl font-bold font-mono text-slate-900 mt-0.5">0</div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Empty (MT)</div>
+          <div id="statMt" class="text-2xl font-bold font-mono text-slate-900 mt-0.5">0</div>
+        </div>
+      </section>
+
+      <!-- Filter Bar -->
+      <section aria-label="Filter dan pencarian" class="bg-white border border-slate-200 rounded-xl p-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          <div class="lg:col-span-3">
+            <div class="flex items-center justify-between mb-1">
+              <label for="filterDate" class="text-xs font-semibold text-slate-700">Tanggal Shift</label>
+              <button id="clearDateBtn" type="button" class="text-xs font-semibold text-cargo-600 hover:underline">Semua tanggal</button>
+            </div>
+            <input
+              id="filterDate"
+              type="date"
+              class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+            />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="filterShift" class="block text-xs font-semibold text-slate-700 mb-1">Shift</label>
+            <select id="filterShift" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">
+              <option value="ALL">Semua Shift</option>
+              <option value="PAGI">PAGI</option>
+              <option value="MALAM">MALAM</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="filterStatus" class="block text-xs font-semibold text-slate-700 mb-1">Status Input</label>
+            <select id="filterStatus" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">
+              <option value="ALL">Semua Status</option>
+              <option value="PENDING">Belum Diinput</option>
+              <option value="DONE">Sudah Diinput</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-5">
+            <label for="searchInput" class="block text-xs font-semibold text-slate-700 mb-1">Cari Nopol / No. Kontainer / Petugas</label>
+            <div class="flex gap-2">
+              <input
+                id="searchInput"
+                type="search"
+                placeholder="Contoh: B 9216 UIZ atau EGSU1285244"
+                class="flex-1 min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+              />
+              <button
+                id="resetFiltersBtn"
+                type="button"
+                class="min-h-[42px] px-3.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 shrink-0"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Main Data Area -->
+      <section aria-label="Daftar transaksi gerbang" class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <!-- Loading State -->
+        <div id="loadingState" class="hidden p-10 text-center">
+          <div class="inline-block w-7 h-7 border-2 border-slate-300 border-t-cargo-600 rounded-full animate-spin" aria-hidden="true"></div>
+          <p class="text-sm font-medium text-slate-600 mt-3">Memuat data transaksi gerbang...</p>
+        </div>
+
+        <!-- Error State -->
+        <div id="errorState" role="alert" class="hidden p-10 text-center space-y-3">
+          <p class="text-base font-semibold text-red-700">Gagal memuat data dari server</p>
+          <p id="errorStateMsg" class="text-sm text-slate-600 max-w-md mx-auto"></p>
+          <button
+            id="retryLoadBtn"
+            type="button"
+            class="min-h-[42px] px-4 py-2 rounded-lg bg-harbor-900 hover:bg-harbor-800 text-white text-sm font-semibold"
+          >
+            Coba Muat Ulang
+          </button>
+        </div>
+
+        <!-- Empty State -->
+        <div id="emptyState" class="hidden p-12 text-center space-y-2">
+          <p class="text-base font-semibold text-slate-800">Belum ada transaksi sesuai filter</p>
+          <p class="text-sm text-slate-500 max-w-md mx-auto">
+            Transaksi baru dari aplikasi Android di gerbang akan otomatis muncul di sini secara langsung. Anda juga dapat memilih "Semua tanggal" untuk melihat riwayat sebelumnya.
+          </p>
+        </div>
+
+        <!-- Desktop Table -->
+        <div id="tableWrapper" class="hidden overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-600">
+                <th scope="col" class="py-3 pl-4 pr-2 w-28">Input</th>
+                <th scope="col" class="py-3 px-3 w-32">Jam &amp; Arah</th>
+                <th scope="col" class="py-3 px-3 w-44">Nomor Polisi</th>
+                <th scope="col" class="py-3 px-3">Kontainer (1 / 2)</th>
+                <th scope="col" class="py-3 px-3 w-48">Foto Bukti</th>
+                <th scope="col" class="py-3 pl-3 pr-4 w-36">Petugas</th>
+              </tr>
+            </thead>
+            <tbody id="txTableBody" class="divide-y divide-slate-200 text-sm"></tbody>
+          </table>
+        </div>
+
+        <!-- Mobile Card List -->
+        <div id="mobileCardList" class="hidden divide-y divide-slate-200"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- FULLSCREEN LIGHTBOX MODAL -->
+  <div
+    id="lightboxModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="lightboxTitle"
+    class="hidden fixed inset-0 z-50 bg-slate-950/92 flex flex-col"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-900 border-b border-slate-800 text-white">
+      <div class="min-w-0">
+        <h2 id="lightboxTitle" class="text-sm sm:text-base font-bold truncate">Pratinjau Foto</h2>
+        <p id="lightboxSubtitle" class="text-xs text-slate-300 truncate"></p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex items-center rounded-lg border border-slate-700 bg-slate-800 overflow-hidden">
+          <button id="zoomOutBtn" type="button" aria-label="Perkecil foto" class="min-h-[38px] min-w-[38px] px-2.5 hover:bg-slate-700 text-sm font-bold">-</button>
+          <button id="zoomResetBtn" type="button" class="min-h-[38px] px-2.5 hover:bg-slate-700 text-xs font-mono font-semibold border-x border-slate-700">100%</button>
+          <button id="zoomInBtn" type="button" aria-label="Perbesar foto" class="min-h-[38px] min-w-[38px] px-2.5 hover:bg-slate-700 text-sm font-bold">+</button>
+        </div>
+
+        <a
+          id="lightboxDownloadBtn"
+          href="#"
+          download
+          target="_blank"
+          rel="noopener"
+          class="min-h-[38px] px-3.5 py-2 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-semibold text-white inline-flex items-center"
+        >
+          Unduh Asli
+        </a>
+
+        <button
+          id="lightboxCloseBtn"
+          type="button"
+          class="min-h-[38px] px-3.5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white"
+        >
+          Tutup (Esc)
+        </button>
+      </div>
+    </div>
+
+    <div id="lightboxThumbsBar" class="hidden px-4 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center gap-2 overflow-x-auto"></div>
+
+    <div id="lightboxStage" class="flex-1 overflow-auto flex items-center justify-center p-4">
+      <img
+        id="lightboxImage"
+        src=""
+        alt="Foto bukti gerbang ukuran penuh"
+        width="1200"
+        height="900"
+        class="max-w-full max-h-full object-contain rounded transition-transform duration-150 origin-center select-none"
+      />
+    </div>
+  </div>
+
+  <!-- TOAST FEEDBACK -->
+  <div
+    id="toastBanner"
+    role="status"
+    aria-live="polite"
+    class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"
+  ></div>
+</body>
+</html>

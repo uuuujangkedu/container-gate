@@ -1,0 +1,737 @@
+package com.containergate.ocr.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.DirectionType
+import com.containergate.ocr.data.local.LoadStatus
+import com.containergate.ocr.data.local.ShiftSessionEntity
+import com.containergate.ocr.data.local.ShiftType
+import com.containergate.ocr.data.local.SyncStatus
+import com.containergate.ocr.data.local.TransactionWithContainers
+import com.containergate.ocr.data.local.UserSessionState
+import com.containergate.ocr.data.remote.SyncApiService
+import com.containergate.ocr.data.repository.GateRepository
+import com.containergate.ocr.export.ShiftExportManager
+import com.containergate.ocr.media.WhatsAppShareHelper
+import com.containergate.ocr.ui.theme.GateColors
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import java.io.File
+
+private enum class DashboardFilter(val label: String) {
+    ALL("Semua"),
+    IN("Masuk (IN)"),
+    OUT("Keluar (OUT)"),
+    UNSYNCED("Belum Sync")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DashboardScreen(
+    session: UserSessionState,
+    repository: GateRepository,
+    whatsAppShareHelper: WhatsAppShareHelper,
+    shiftExportManager: ShiftExportManager,
+    onStartScan: () -> Unit,
+    onEditTransaction: (Long) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val activeShift by repository.observeActiveShift().collectAsState(initial = null)
+    val pendingSyncCount by repository.observePendingSyncCount().collectAsState(initial = 0)
+
+    LaunchedEffect(Unit) {
+        repository.ensureActiveShift()
+    }
+
+    val transactionsFlow = remember(activeShift?.id) {
+        activeShift?.let { repository.observeTransactionsForShift(it.id) } ?: flowOf(emptyList())
+    }
+    val transactions by transactionsFlow.collectAsState(initial = emptyList())
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(DashboardFilter.ALL) }
+    var showShiftDialog by remember { mutableStateOf(false) }
+
+    val filteredTransactions = remember(transactions, searchQuery, selectedFilter) {
+        val q = searchQuery.trim().lowercase()
+        transactions.filter { item ->
+            val tx = item.transaction
+            val filterMatch = when (selectedFilter) {
+                DashboardFilter.ALL -> true
+                DashboardFilter.IN -> tx.direction == DirectionType.IN
+                DashboardFilter.OUT -> tx.direction == DirectionType.OUT
+                DashboardFilter.UNSYNCED -> tx.syncStatus != SyncStatus.SYNCED
+            }
+            if (!filterMatch) return@filter false
+            if (q.isEmpty()) return@filter true
+            tx.licensePlate.lowercase().contains(q) ||
+                item.containers.any {
+                    it.containerNumber.lowercase().contains(q) ||
+                        (it.isoCode?.lowercase()?.contains(q) == true)
+                }
+        }
+    }
+
+    Scaffold(
+        containerColor = GateColors.PaperBg,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column(
+                        modifier = Modifier.clickable { showShiftDialog = true }
+                    ) {
+                        Text(
+                            text = "ContainerGate OCR",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val shiftSubtitle = activeShift?.let {
+                            "Shift ${it.shiftType} | ${it.shiftDate} | ${it.officerName}"
+                        } ?: "Menyiapkan shift..."
+                        Text(
+                            text = shiftSubtitle,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            if (session.isAuthenticated) {
+                                repository.triggerSyncNow()
+                                Toast.makeText(context, "Sinkronisasi ke server dijalankan...", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Mode offline aktif. Masuk di Pengaturan untuk sinkronisasi.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        val icon = when {
+                            !session.isAuthenticated -> Icons.Default.CloudOff
+                            pendingSyncCount > 0 -> Icons.Default.CloudSync
+                            else -> Icons.Default.CloudDone
+                        }
+                        val tint = when {
+                            !session.isAuthenticated -> Color(0xFFFCD34D)
+                            pendingSyncCount > 0 -> Color(0xFFFDBA74)
+                            else -> Color(0xFF6EE7B7)
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = "Sinkronisasi server",
+                            tint = tint
+                        )
+                    }
+
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Pengaturan server dan akun",
+                            tint = Color.White
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = GateColors.HarborNavy,
+                    titleContentColor = Color.White
+                )
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onStartScan,
+                containerColor = GateColors.CargoOrange,
+                contentColor = Color.White,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.AddAPhoto,
+                        contentDescription = null
+                    )
+                },
+                text = {
+                    Text(
+                        text = "SCAN",
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (pendingSyncCount > 0) {
+                item {
+                    SyncPendingBanner(
+                        pendingCount = pendingSyncCount,
+                        isAuthenticated = session.isAuthenticated,
+                        onSyncClick = {
+                            if (session.isAuthenticated) {
+                                repository.triggerSyncNow()
+                                Toast.makeText(context, "Mengirim $pendingSyncCount transaksi tertunda...", Toast.LENGTH_SHORT).show()
+                            } else {
+                                onOpenSettings()
+                            }
+                        }
+                    )
+                }
+            }
+
+            item {
+                ShiftSummaryCard(
+                    transactions = transactions,
+                    onSwitchShift = { showShiftDialog = true },
+                    onExportCsv = {
+                        val shift = activeShift
+                        if (shift == null || transactions.isEmpty()) {
+                            Toast.makeText(context, "Belum ada data transaksi di shift ini.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            scope.launch {
+                                val list = repository.getTransactionsForExport(shift.id)
+                                shiftExportManager.exportAndShareCsv(shift, list)
+                            }
+                        }
+                    }
+                )
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Cari Nopol atau No. Kontainer...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(DashboardFilter.entries) { filter ->
+                            FilterChip(
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                                label = { Text(filter.label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filteredTransactions.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                        border = BorderStroke(1.dp, GateColors.BorderSlate),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Belum ada data truk",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GateColors.InkPrimary
+                            )
+                            Text(
+                                text = "Tekan tombol + SCAN di kanan bawah untuk memotret truk dan kontainer.",
+                                fontSize = 13.sp,
+                                color = GateColors.InkSecondary
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(filteredTransactions, key = { it.transaction.id }) { item ->
+                    TransactionCard(
+                        txWithContainers = item,
+                        onWhatsAppClick = { whatsAppShareHelper.shareTransaction(item) },
+                        onEditClick = { onEditTransaction(item.transaction.id) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showShiftDialog && activeShift != null) {
+        SwitchShiftDialog(
+            current = activeShift!!,
+            onDismiss = { showShiftDialog = false },
+            onSave = { date, type, officer ->
+                scope.launch {
+                    repository.switchShift(date, type, officer)
+                    showShiftDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SyncPendingBanner(
+    pendingCount: Int,
+    isAuthenticated: Boolean,
+    onSyncClick: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GateColors.AmberBg),
+        border = BorderStroke(1.dp, GateColors.AmberText.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "$pendingCount transaksi belum tersinkron",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = GateColors.AmberText
+                )
+                Text(
+                    text = if (isAuthenticated) {
+                        "Akan dikirim otomatis saat koneksi stabil."
+                    } else {
+                        "Masuk akun di Pengaturan untuk mengirim ke server."
+                    },
+                    fontSize = 12.sp,
+                    color = GateColors.InkSecondary
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onSyncClick,
+                colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(if (isAuthenticated) "Sync" else "Masuk", fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShiftSummaryCard(
+    transactions: List<TransactionWithContainers>,
+    onSwitchShift: () -> Unit,
+    onExportCsv: () -> Unit
+) {
+    val total = transactions.size
+    val inCount = transactions.count { it.transaction.direction == DirectionType.IN }
+    val outCount = transactions.count { it.transaction.direction == DirectionType.OUT }
+    val allContainers = transactions.flatMap { it.containers }
+    val c20 = allContainers.count { it.sizeFeet == ContainerSize.FT_20 }
+    val c40 = allContainers.count { it.sizeFeet == ContainerSize.FT_40 }
+    val fl = allContainers.count { it.loadStatus == LoadStatus.FL }
+    val mt = allContainers.count { it.loadStatus == LoadStatus.MT }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+        border = BorderStroke(1.dp, GateColors.BorderSlate),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Ringkasan Shift Aktif",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = GateColors.InkPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = onSwitchShift,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("Ganti Shift", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = onExportCsv,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Export CSV", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                StatPill("Truk", total.toString(), GateColors.InkPrimary)
+                StatPill("IN", inCount.toString(), GateColors.EmeraldText)
+                StatPill("OUT", outCount.toString(), GateColors.CobaltText)
+                StatPill("20'", c20.toString(), GateColors.InkPrimary)
+                StatPill("40'", c40.toString(), GateColors.InkPrimary)
+                StatPill("FL/MT", "$fl/$mt", GateColors.InkPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatPill(label: String, value: String, valueColor: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text = label, fontSize = 11.sp, color = GateColors.InkSecondary)
+        Text(
+            text = value,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+private fun TransactionCard(
+    txWithContainers: TransactionWithContainers,
+    onWhatsAppClick: () -> Unit,
+    onEditClick: () -> Unit
+) {
+    val tx = txWithContainers.transaction
+    val items = txWithContainers.sortedContainers
+    val isIn = tx.direction == DirectionType.IN
+
+    val syncBg = when (tx.syncStatus) {
+        SyncStatus.SYNCED -> GateColors.EmeraldBg
+        SyncStatus.FAILED -> GateColors.DangerBg
+        else -> GateColors.AmberBg
+    }
+    val syncFg = when (tx.syncStatus) {
+        SyncStatus.SYNCED -> GateColors.EmeraldText
+        SyncStatus.FAILED -> GateColors.DangerText
+        else -> GateColors.AmberText
+    }
+    val syncLabel = when (tx.syncStatus) {
+        SyncStatus.SYNCED -> "Tersinkron"
+        SyncStatus.FAILED -> "Gagal Sync"
+        else -> "Menunggu"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+        border = BorderStroke(1.dp, GateColors.BorderSlate),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = SyncApiService.formatDisplayTime(tx.displayTimeMillis),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = GateColors.InkPrimary
+                    )
+                    StatusBadge(
+                        text = tx.direction,
+                        bg = if (isIn) GateColors.EmeraldBg else GateColors.CobaltBg,
+                        fg = if (isIn) GateColors.EmeraldText else GateColors.CobaltText
+                    )
+                    Text(
+                        text = tx.licensePlate,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = GateColors.InkPrimary
+                    )
+                }
+
+                StatusBadge(text = syncLabel, bg = syncBg, fg = syncFg)
+            }
+
+            HorizontalDivider(color = GateColors.BorderSlate)
+
+            items.forEach { c ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "#${c.sequenceOrder}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GateColors.InkSecondary
+                        )
+                        Text(
+                            text = c.containerNumber,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = GateColors.InkPrimary
+                        )
+                        StatusBadge(
+                            text = if (c.isIsoValid) "ISO OK" else "Cek",
+                            bg = if (c.isIsoValid) GateColors.EmeraldBg else GateColors.AmberBg,
+                            fg = if (c.isIsoValid) GateColors.EmeraldText else GateColors.AmberText
+                        )
+                    }
+
+                    val meta = buildString {
+                        if (!c.isoCode.isNullOrBlank()) append("${c.isoCode} ")
+                        append("${c.sizeFeet} | ${c.loadStatus}")
+                    }
+                    Text(
+                        text = meta,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = GateColors.InkSecondary
+                    )
+                }
+            }
+
+            // Thumbnails + Action Buttons
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val photoPaths = buildList {
+                        if (tx.truckPhotoPath.isNotBlank()) add(tx.truckPhotoPath)
+                        items.forEach { if (it.containerPhotoPath.isNotBlank()) add(it.containerPhotoPath) }
+                    }
+                    photoPaths.take(3).forEach { path ->
+                        val file = File(path)
+                        if (file.exists()) {
+                            AsyncImage(
+                                model = file,
+                                contentDescription = "Foto bukti transaksi",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(GateColors.PaperBg)
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onEditClick,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onWhatsAppClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("WA", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusBadge(text: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun SwitchShiftDialog(
+    current: ShiftSessionEntity,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String) -> Unit
+) {
+    var date by remember { mutableStateOf(current.shiftDate) }
+    var shiftType by remember { mutableStateOf(current.shiftType) }
+    var officerName by remember { mutableStateOf(current.officerName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Atur Shift Aktif", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = date,
+                    onValueChange = { date = it },
+                    label = { Text("Tanggal (YYYY-MM-DD)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(ShiftType.PAGI, ShiftType.MALAM).forEach { type ->
+                        val selected = shiftType == type
+                        Button(
+                            onClick = { shiftType = type },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selected) GateColors.HarborNavy else GateColors.PaperBg,
+                                contentColor = if (selected) Color.White else GateColors.InkPrimary
+                            )
+                        ) {
+                            Text(type, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = officerName,
+                    onValueChange = { officerName = it },
+                    label = { Text("Nama Petugas") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(date.trim(), shiftType, officerName.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
+            ) {
+                Text("Simpan Shift")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}

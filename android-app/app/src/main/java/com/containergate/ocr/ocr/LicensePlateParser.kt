@@ -1,0 +1,161 @@
+package com.containergate.ocr.ocr
+
+object LicensePlateParser {
+
+    private val TNKB_REGEX = Regex("""^([A-Z]{1,2})\s?(\d{1,4})\s?([A-Z]{1,3})$""")
+    private val TAX_DATE_REGEX = Regex("""^\d{2}[.\-/]\d{2}$""")
+    private val PURE_NUMBER_REGEX = Regex("""^\d{1,5}$""")
+
+    private val IGNORED_BRAND_WORDS = setOf(
+        "HINO", "ISUZU", "FUSO", "MITSUBISHI", "MERCEDES", "BENZ",
+        "VOLVO", "SCANIA", "QUESTER", "GIGA", "RANGER", "DUTRO",
+        "NISSAN", "TRUCKS", "TRUCK", "DIESEL", "TURBO", "EURO",
+        "INDONESIA", "KORLANTAS", "POLRI", "EXP", "MAX", "TARE"
+    )
+
+    private val VALID_REGION_CODES = setOf(
+        "A", "B", "D", "E", "F", "G", "H", "K", "L", "M", "N", "P", "R", "S", "T", "W", "Z",
+        "AA", "AB", "AD", "AE", "AG", "BA", "BB", "BD", "BE", "BG", "BH", "BK", "BL", "BM", "BN", "BP",
+        "CC", "CD", "DA", "DB", "DC", "DD", "DE", "DG", "DH", "DK", "DL", "DM", "DN", "DP", "DR", "DS", "DT", "DW",
+        "EA", "EB", "ED", "KB", "KH", "KT", "KU", "PA", "PB"
+    )
+
+    fun parse(lines: List<OcrTextLine>): LicensePlateOcrResult {
+        if (lines.isEmpty()) return LicensePlateOcrResult()
+
+        val mergedRows = ContainerIsoParser.mergeHorizontalRows(lines)
+        val rawText = mergedRows.joinToString("\n")
+
+        val candidates = mutableListOf<Pair<String, Int>>()
+
+        // Evaluate merged rows first (most Indonesian plates sit on one horizontal row)
+        for (row in mergedRows) {
+            evaluateTextCandidate(row)?.let { candidates.add(it) }
+        }
+
+        // Evaluate individual lines as fallback
+        for (line in lines) {
+            evaluateTextCandidate(line.text)?.let { candidates.add(it) }
+        }
+
+        val best = candidates.maxByOrNull { it.second }?.first ?: ""
+        return LicensePlateOcrResult(
+            licensePlate = best,
+            rawText = rawText
+        )
+    }
+
+    fun evaluateTextCandidate(rawLine: String): Pair<String, Int>? {
+        val cleanedTokens = rawLine.uppercase()
+            .replace(Regex("""[^A-Z0-9.\-/\s]"""), " ")
+            .trim()
+            .split(Regex("""\s+"""))
+            .filter { token ->
+                token.isNotBlank() &&
+                    !TAX_DATE_REGEX.matches(token) &&
+                    token !in IGNORED_BRAND_WORDS
+            }
+
+        if (cleanedTokens.isEmpty()) return null
+
+        // Try 3-token, 2-token, and single-token windows
+        val windows = mutableListOf<String>()
+        for (i in cleanedTokens.indices) {
+            if (i + 2 < cleanedTokens.size) {
+                windows.add("${cleanedTokens[i]} ${cleanedTokens[i + 1]} ${cleanedTokens[i + 2]}")
+            }
+            if (i + 1 < cleanedTokens.size) {
+                windows.add("${cleanedTokens[i]} ${cleanedTokens[i + 1]}")
+            }
+            windows.add(cleanedTokens[i])
+        }
+
+        var bestMatch: Pair<String, Int>? = null
+        for (window in windows) {
+            if (PURE_NUMBER_REGEX.matches(window.replace(" ", ""))) continue
+            val parsed = tryNormalizeTnkb(window) ?: continue
+            val score = scorePlate(parsed)
+            if (bestMatch == null || score > bestMatch.second) {
+                bestMatch = parsed to score
+            }
+        }
+        return bestMatch
+    }
+
+    private fun tryNormalizeTnkb(window: String): String? {
+        val tokens = window.trim().split(Regex("""\s+"""))
+        if (tokens.size == 3) {
+            val region = tokens[0].map { toLetter(it) }.joinToString("")
+            val number = tokens[1].map { toDigit(it) }.joinToString("")
+            val suffix = tokens[2].map { toLetter(it) }.joinToString("")
+            if (region.length in 1..2 && number.length in 1..4 && suffix.length in 1..3) {
+                val formatted = "$region $number $suffix"
+                if (TNKB_REGEX.matches(formatted)) return formatted
+            }
+        }
+
+        val compact = window.replace(Regex("""[^A-Z0-9]"""), "")
+        if (compact.length !in 4..9) return null
+
+        // Try splitting compact string into [region 1..2][number 1..4][suffix 1..3]
+        for (rLen in listOf(2, 1)) {
+            if (rLen >= compact.length) continue
+            val regionRaw = compact.substring(0, rLen)
+            val region = regionRaw.map { toLetter(it) }.joinToString("")
+            if (!region.all { it in 'A'..'Z' }) continue
+            if (region !in VALID_REGION_CODES) continue
+
+            val rest = compact.substring(rLen)
+            for (sLen in listOf(3, 2, 1)) {
+                val nLen = rest.length - sLen
+                if (nLen !in 1..4) continue
+                val numRaw = rest.substring(0, nLen)
+                val sufRaw = rest.substring(nLen)
+
+                // Guard against turning pure-letter words like "HINO500" or brand words into plates
+                val numDigitRatio = numRaw.count { it in '0'..'9' || it in setOf('O', 'I', 'L', 'S', 'B', 'Z') }
+                if (numDigitRatio < nLen) continue
+
+                val number = numRaw.map { toDigit(it) }.joinToString("")
+                val suffix = sufRaw.map { toLetter(it) }.joinToString("")
+                if (number.all { it in '0'..'9' } && suffix.all { it in 'A'..'Z' }) {
+                    // Reject if suffix originally contained digits only unless plausible
+                    if (sufRaw.all { it in '0'..'9' }) continue
+                    val formatted = "$region $number $suffix"
+                    if (TNKB_REGEX.matches(formatted)) return formatted
+                }
+            }
+        }
+        return null
+    }
+
+    private fun scorePlate(formatted: String): Int {
+        val parts = formatted.split(" ")
+        if (parts.size != 3) return 0
+        val (region, number, suffix) = parts
+        var score = 10
+        if (region in VALID_REGION_CODES) score += 40
+        if (number.length == 4) score += 20 else if (number.length == 3) score += 10
+        if (suffix.length in 2..3) score += 15
+        if (region in setOf("B", "L", "D", "F", "T", "A", "W", "N", "H")) score += 5
+        return score
+    }
+
+    private fun toLetter(c: Char): Char = when (c) {
+        '0' -> 'O'
+        '1' -> 'I'
+        '5' -> 'S'
+        '8' -> 'B'
+        else -> c
+    }
+
+    private fun toDigit(c: Char): Char = when (c) {
+        'O', 'Q', 'D' -> '0'
+        'I', 'L' -> '1'
+        'S' -> '5'
+        'B' -> '8'
+        'Z' -> '2'
+        'G' -> '6'
+        else -> c
+    }
+}

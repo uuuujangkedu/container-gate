@@ -1,0 +1,913 @@
+(() => {
+  'use strict';
+
+  const pb = new PocketBase(window.location.origin);
+  pb.autoCancellation(false);
+
+  const state = {
+    transactions: [],
+    containersByTx: new Map(),
+    soundEnabled: localStorage.getItem('cg_sound_enabled') !== 'false',
+    newHighlightIds: new Set(),
+    lightbox: {
+      photos: [],
+      index: 0,
+      zoom: 1,
+    },
+    isSubscribed: false,
+    reloadTimer: null,
+  };
+
+  // DOM References
+  const el = {
+    loginView: document.getElementById('loginView'),
+    boardView: document.getElementById('boardView'),
+    loginForm: document.getElementById('loginForm'),
+    loginEmail: document.getElementById('loginEmail'),
+    loginPassword: document.getElementById('loginPassword'),
+    loginSubmitBtn: document.getElementById('loginSubmitBtn'),
+    loginError: document.getElementById('loginError'),
+
+    liveStatusDot: document.getElementById('liveStatusDot'),
+    liveStatusText: document.getElementById('liveStatusText'),
+    soundToggleBtn: document.getElementById('soundToggleBtn'),
+    soundIcon: document.getElementById('soundIcon'),
+    refreshBtn: document.getElementById('refreshBtn'),
+    exportCsvBtn: document.getElementById('exportCsvBtn'),
+    userNameDisplay: document.getElementById('userNameDisplay'),
+    userRoleDisplay: document.getElementById('userRoleDisplay'),
+    logoutBtn: document.getElementById('logoutBtn'),
+    logoutBtnMobile: document.getElementById('logoutBtnMobile'),
+
+    statTotal: document.getElementById('statTotal'),
+    statUnprocessed: document.getElementById('statUnprocessed'),
+    statIn: document.getElementById('statIn'),
+    statOut: document.getElementById('statOut'),
+    stat20: document.getElementById('stat20'),
+    stat40: document.getElementById('stat40'),
+    statFl: document.getElementById('statFl'),
+    statMt: document.getElementById('statMt'),
+
+    filterDate: document.getElementById('filterDate'),
+    clearDateBtn: document.getElementById('clearDateBtn'),
+    filterShift: document.getElementById('filterShift'),
+    filterStatus: document.getElementById('filterStatus'),
+    searchInput: document.getElementById('searchInput'),
+    resetFiltersBtn: document.getElementById('resetFiltersBtn'),
+
+    loadingState: document.getElementById('loadingState'),
+    errorState: document.getElementById('errorState'),
+    errorStateMsg: document.getElementById('errorStateMsg'),
+    retryLoadBtn: document.getElementById('retryLoadBtn'),
+    emptyState: document.getElementById('emptyState'),
+    tableWrapper: document.getElementById('tableWrapper'),
+    txTableBody: document.getElementById('txTableBody'),
+    mobileCardList: document.getElementById('mobileCardList'),
+
+    lightboxModal: document.getElementById('lightboxModal'),
+    lightboxTitle: document.getElementById('lightboxTitle'),
+    lightboxSubtitle: document.getElementById('lightboxSubtitle'),
+    lightboxImage: document.getElementById('lightboxImage'),
+    lightboxThumbsBar: document.getElementById('lightboxThumbsBar'),
+    lightboxDownloadBtn: document.getElementById('lightboxDownloadBtn'),
+    lightboxCloseBtn: document.getElementById('lightboxCloseBtn'),
+    zoomOutBtn: document.getElementById('zoomOutBtn'),
+    zoomResetBtn: document.getElementById('zoomResetBtn'),
+    zoomInBtn: document.getElementById('zoomInBtn'),
+    lightboxStage: document.getElementById('lightboxStage'),
+
+    toastBanner: document.getElementById('toastBanner'),
+  };
+
+  function getTodayDateString() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  let toastTimeout = null;
+  function showToast(message) {
+    el.toastBanner.textContent = message;
+    el.toastBanner.classList.remove('hidden');
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => {
+      el.toastBanner.classList.add('hidden');
+    }, 2400);
+  }
+
+  function playNotificationChime() {
+    if (!state.soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+
+      const osc1 = ctx.createOscillator();
+      const gain1 = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(660, now);
+      gain1.gain.setValueAtTime(0.08, now);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc1.connect(gain1);
+      gain1.connect(ctx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.19);
+
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(880, now + 0.12);
+      gain2.gain.setValueAtTime(0.08, now + 0.12);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc2.connect(gain2);
+      gain2.connect(ctx.destination);
+      osc2.start(now + 0.12);
+      osc2.stop(now + 0.35);
+    } catch (_) {
+      // Browser autoplay restriction before user interaction
+    }
+  }
+
+  function updateSoundButtonUI() {
+    el.soundToggleBtn.setAttribute('aria-pressed', String(state.soundEnabled));
+    el.soundIcon.textContent = state.soundEnabled ? 'Suara: Aktif' : 'Suara: Mati';
+  }
+
+  function setLiveStatus(connected, text) {
+    el.liveStatusText.textContent = text;
+    el.liveStatusDot.className = connected
+      ? 'w-2 h-2 rounded-full bg-emerald-400'
+      : 'w-2 h-2 rounded-full bg-amber-400';
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function copyToClipboard(text, buttonEl) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showToast(`Disalin: ${text}`);
+    if (buttonEl) {
+      const original = buttonEl.textContent;
+      buttonEl.textContent = 'Disalin';
+      buttonEl.classList.add('bg-emerald-50', 'text-emerald-800', 'border-emerald-300');
+      setTimeout(() => {
+        buttonEl.textContent = original;
+        buttonEl.classList.remove('bg-emerald-50', 'text-emerald-800', 'border-emerald-300');
+      }, 1100);
+    }
+  }
+
+  function getFileUrl(record, filename, thumb) {
+    if (!record || !filename) return '';
+    return pb.files.getURL(record, filename, thumb ? { thumb } : undefined);
+  }
+
+  function getFilteredTransactions() {
+    const selectedDate = el.filterDate.value.trim();
+    const selectedShift = el.filterShift.value;
+    const selectedStatus = el.filterStatus.value;
+    const query = el.searchInput.value.trim().toLowerCase();
+
+    return state.transactions.filter((tx) => {
+      if (selectedDate && tx.shift_date !== selectedDate) return false;
+      if (selectedShift !== 'ALL' && tx.shift_type !== selectedShift) return false;
+      if (selectedStatus === 'PENDING' && tx.is_processed_by_planner) return false;
+      if (selectedStatus === 'DONE' && !tx.is_processed_by_planner) return false;
+
+      if (query) {
+        const items = state.containersByTx.get(tx.id) || [];
+        const haystack = [
+          tx.license_plate,
+          tx.officer_name,
+          tx.display_time,
+          tx.shift_date,
+          ...items.flatMap((c) => [c.container_number, c.iso_code]),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
+      return true;
+    });
+  }
+
+  function updateSummaryStats(rows) {
+    let inCount = 0;
+    let outCount = 0;
+    let unprocessed = 0;
+    let size20 = 0;
+    let size40 = 0;
+    let flCount = 0;
+    let mtCount = 0;
+
+    for (const tx of rows) {
+      if (tx.direction === 'IN') inCount++;
+      else if (tx.direction === 'OUT') outCount++;
+      if (!tx.is_processed_by_planner) unprocessed++;
+
+      const items = state.containersByTx.get(tx.id) || [];
+      for (const c of items) {
+        if (c.size_feet === "20'") size20++;
+        else if (c.size_feet === "40'") size40++;
+        if (c.load_status === 'FL') flCount++;
+        else if (c.load_status === 'MT') mtCount++;
+      }
+    }
+
+    el.statTotal.textContent = String(rows.length);
+    el.statUnprocessed.textContent = String(unprocessed);
+    el.statIn.textContent = String(inCount);
+    el.statOut.textContent = String(outCount);
+    el.stat20.textContent = String(size20);
+    el.stat40.textContent = String(size40);
+    el.statFl.textContent = String(flCount);
+    el.statMt.textContent = String(mtCount);
+  }
+
+  function collectTxPhotos(tx, items) {
+    const photos = [];
+    if (tx.truck_photo) {
+      photos.push({
+        label: `Truk (${tx.license_plate})`,
+        thumbUrl: getFileUrl(tx, tx.truck_photo, '200x200'),
+        fullUrl: getFileUrl(tx, tx.truck_photo),
+        filename: `${tx.license_plate.replace(/\s+/g, '_')}_truk.jpg`,
+      });
+    }
+    items.forEach((item, idx) => {
+      if (item.container_photo) {
+        photos.push({
+          label: `Kontainer ${item.sequence_order || idx + 1} (${item.container_number})`,
+          thumbUrl: getFileUrl(item, item.container_photo, '200x200'),
+          fullUrl: getFileUrl(item, item.container_photo),
+          filename: `${item.container_number}_kontainer${item.sequence_order || idx + 1}.jpg`,
+        });
+      }
+    });
+    return photos;
+  }
+
+  function renderContainerMarkup(item) {
+    const isoValidBadge = item.is_iso_valid
+      ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200" title="Digit cek ISO 6346 valid">ISO Valid</span>'
+      : '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300" title="Perlu verifikasi manual">Cek ISO</span>';
+
+    const isoMeta = item.iso_code
+      ? `${escapeHtml(item.iso_code)} (${escapeHtml(item.size_feet)})`
+      : escapeHtml(item.size_feet);
+
+    const loadClass =
+      item.load_status === 'FL'
+        ? 'bg-slate-800 text-white'
+        : 'bg-slate-100 text-slate-700 border border-slate-300';
+
+    return `
+      <div class="flex flex-wrap items-center gap-2 py-1">
+        <span class="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-100 text-[11px] font-bold text-slate-600 shrink-0">${escapeHtml(item.sequence_order)}</span>
+        <span class="font-mono font-bold text-slate-900 tracking-wide">${escapeHtml(item.container_number)}</span>
+        <button
+          type="button"
+          data-copy="${escapeHtml(item.container_number)}"
+          aria-label="Salin nomor kontainer ${escapeHtml(item.container_number)}"
+          class="min-h-[28px] px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition-colors"
+        >Salin</button>
+        ${isoValidBadge}
+        <span class="font-mono text-xs text-slate-600">${isoMeta}</span>
+        <span class="px-1.5 py-0.5 rounded text-[11px] font-bold ${loadClass}">${escapeHtml(item.load_status)}</span>
+      </div>
+    `;
+  }
+
+  function renderPhotosMarkup(tx, photos) {
+    if (!photos.length) {
+      return '<span class="text-xs text-slate-400">Tanpa foto</span>';
+    }
+    return `
+      <div class="flex flex-wrap items-center gap-2">
+        ${photos
+          .map(
+            (p, idx) => `
+          <button
+            type="button"
+            data-lightbox-tx="${escapeHtml(tx.id)}"
+            data-lightbox-idx="${idx}"
+            aria-label="Lihat foto ${escapeHtml(p.label)}"
+            class="group relative w-12 h-12 rounded-lg overflow-hidden border border-slate-300 hover:border-cargo-600 bg-slate-100 shrink-0 transition-colors"
+          >
+            <img
+              src="${escapeHtml(p.thumbUrl)}"
+              alt="${escapeHtml(p.label)}"
+              width="48"
+              height="48"
+              loading="lazy"
+              class="w-full h-full object-cover"
+            />
+          </button>`
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  function renderBoard() {
+    const filtered = getFilteredTransactions();
+    updateSummaryStats(filtered);
+
+    el.loadingState.classList.add('hidden');
+    el.errorState.classList.add('hidden');
+
+    if (filtered.length === 0) {
+      el.emptyState.classList.remove('hidden');
+      el.tableWrapper.classList.add('hidden');
+      el.mobileCardList.classList.add('hidden');
+      return;
+    }
+
+    el.emptyState.classList.add('hidden');
+    el.tableWrapper.classList.remove('hidden');
+    el.tableWrapper.classList.add('hidden', 'md:block');
+    el.mobileCardList.classList.remove('hidden');
+    el.mobileCardList.classList.add('md:hidden');
+
+    // Desktop table rows
+    el.txTableBody.innerHTML = filtered
+      .map((tx) => {
+        const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
+        const photos = collectTxPhotos(tx, items);
+        const dirBadge =
+          tx.direction === 'IN'
+            ? '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">IN</span>'
+            : '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">OUT</span>';
+
+        const rowClasses = [
+          'transition-colors hover:bg-slate-50',
+          tx.is_processed_by_planner ? 'row-processed' : '',
+          state.newHighlightIds.has(tx.id) ? 'row-new' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const checkboxId = `chk-desktop-${tx.id}`;
+
+        return `
+          <tr class="${rowClasses}" data-tx-row="${escapeHtml(tx.id)}">
+            <td class="py-3.5 pl-4 pr-2 align-top">
+              <label for="${checkboxId}" class="inline-flex items-center gap-2 min-h-[36px] select-none">
+                <input
+                  id="${checkboxId}"
+                  type="checkbox"
+                  data-toggle-processed="${escapeHtml(tx.id)}"
+                  ${tx.is_processed_by_planner ? 'checked' : ''}
+                  class="w-4 h-4 rounded border-slate-400 text-cargo-600 focus:ring-cargo-600"
+                />
+                <span class="text-xs font-semibold ${tx.is_processed_by_planner ? 'text-emerald-700' : 'text-slate-700'}">
+                  ${tx.is_processed_by_planner ? 'Sudah' : 'Belum'}
+                </span>
+              </label>
+            </td>
+            <td class="py-3.5 px-3 align-top whitespace-nowrap">
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-bold text-slate-900">${escapeHtml(tx.display_time)}</span>
+                ${dirBadge}
+              </div>
+              <div class="text-xs text-slate-500 mt-1">${escapeHtml(tx.shift_date)} / ${escapeHtml(tx.shift_type)}</div>
+            </td>
+            <td class="py-3.5 px-3 align-top whitespace-nowrap">
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-bold text-slate-900 text-[15px]">${escapeHtml(tx.license_plate)}</span>
+                <button
+                  type="button"
+                  data-copy="${escapeHtml(tx.license_plate)}"
+                  aria-label="Salin nomor polisi ${escapeHtml(tx.license_plate)}"
+                  class="min-h-[28px] px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition-colors"
+                >Salin</button>
+              </div>
+            </td>
+            <td class="py-3.5 px-3 align-top">
+              ${
+                items.length
+                  ? `<div class="divide-y divide-slate-100">${items.map(renderContainerMarkup).join('')}</div>`
+                  : '<span class="text-xs text-slate-400">Menunggu item kontainer...</span>'
+              }
+            </td>
+            <td class="py-3.5 px-3 align-top">
+              ${renderPhotosMarkup(tx, photos)}
+            </td>
+            <td class="py-3.5 pl-3 pr-4 align-top">
+              <div class="text-sm font-medium text-slate-800">${escapeHtml(tx.officer_name)}</div>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    // Mobile cards
+    el.mobileCardList.innerHTML = filtered
+      .map((tx) => {
+        const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
+        const photos = collectTxPhotos(tx, items);
+        const dirBadge =
+          tx.direction === 'IN'
+            ? '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">IN</span>'
+            : '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">OUT</span>';
+
+        const checkboxId = `chk-mobile-${tx.id}`;
+        const cardClasses = [
+          'p-4 space-y-3',
+          tx.is_processed_by_planner ? 'row-processed' : '',
+          state.newHighlightIds.has(tx.id) ? 'row-new' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        return `
+          <article class="${cardClasses}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono font-bold text-base text-slate-900">${escapeHtml(tx.license_plate)}</span>
+                <button
+                  type="button"
+                  data-copy="${escapeHtml(tx.license_plate)}"
+                  class="min-h-[32px] px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >Salin</button>
+                ${dirBadge}
+              </div>
+              <div class="text-right shrink-0">
+                <div class="font-mono font-bold text-sm text-slate-900">${escapeHtml(tx.display_time)}</div>
+                <div class="text-[11px] text-slate-500">${escapeHtml(tx.shift_date)} / ${escapeHtml(tx.shift_type)}</div>
+              </div>
+            </div>
+
+            <div class="border-t border-slate-100 pt-2 divide-y divide-slate-100">
+              ${
+                items.length
+                  ? items.map(renderContainerMarkup).join('')
+                  : '<span class="text-xs text-slate-400">Menunggu item kontainer...</span>'
+              }
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+              ${renderPhotosMarkup(tx, photos)}
+              <div class="flex items-center gap-3 ml-auto">
+                <span class="text-xs text-slate-600">Petugas: <strong class="text-slate-800">${escapeHtml(tx.officer_name)}</strong></span>
+                <label for="${checkboxId}" class="inline-flex items-center gap-2 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white">
+                  <input
+                    id="${checkboxId}"
+                    type="checkbox"
+                    data-toggle-processed="${escapeHtml(tx.id)}"
+                    ${tx.is_processed_by_planner ? 'checked' : ''}
+                    class="w-4 h-4 rounded border-slate-400 text-cargo-600"
+                  />
+                  <span class="text-xs font-semibold text-slate-800">Sudah Diinput</span>
+                </label>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  async function loadAllData({ silent = false } = {}) {
+    if (!silent) {
+      el.loadingState.classList.remove('hidden');
+      el.errorState.classList.add('hidden');
+      el.emptyState.classList.add('hidden');
+      el.tableWrapper.classList.add('hidden');
+      el.mobileCardList.classList.add('hidden');
+    }
+
+    try {
+      const [transactions, containers] = await Promise.all([
+        pb.collection('gate_transactions').getFullList({
+          sort: '-created',
+          batch: 200,
+        }),
+        pb.collection('container_items').getFullList({
+          sort: 'sequence_order',
+          batch: 500,
+        }),
+      ]);
+
+      const byTx = new Map();
+      for (const c of containers) {
+        if (!byTx.has(c.transaction)) byTx.set(c.transaction, []);
+        byTx.get(c.transaction).push(c);
+      }
+
+      state.transactions = transactions;
+      state.containersByTx = byTx;
+      renderBoard();
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) {
+        handleLogout();
+        return;
+      }
+      el.loadingState.classList.add('hidden');
+      el.errorState.classList.remove('hidden');
+      el.errorStateMsg.textContent = err?.message || 'Periksa koneksi jaringan ke server PocketBase.';
+    }
+  }
+
+  function scheduleSilentReload() {
+    clearTimeout(state.reloadTimer);
+    state.reloadTimer = setTimeout(() => {
+      loadAllData({ silent: true });
+    }, 300);
+  }
+
+  async function startRealtimeSubscriptions() {
+    if (state.isSubscribed) return;
+    setLiveStatus(false, 'Menyambung...');
+    try {
+      await pb.collection('gate_transactions').subscribe('*', (e) => {
+        if (e.action === 'create') {
+          state.newHighlightIds.add(e.record.id);
+          setTimeout(() => state.newHighlightIds.delete(e.record.id), 3000);
+          playNotificationChime();
+          showToast(`Truk baru: ${e.record.license_plate} (${e.record.direction})`);
+        }
+        scheduleSilentReload();
+      });
+
+      await pb.collection('container_items').subscribe('*', () => {
+        scheduleSilentReload();
+      });
+
+      state.isSubscribed = true;
+      setLiveStatus(true, 'Terhubung Live');
+    } catch (_) {
+      state.isSubscribed = false;
+      setLiveStatus(false, 'Mode Manual');
+    }
+  }
+
+  async function stopRealtimeSubscriptions() {
+    if (!state.isSubscribed) return;
+    try {
+      await pb.collection('gate_transactions').unsubscribe('*');
+      await pb.collection('container_items').unsubscribe('*');
+    } catch (_) {
+      // Ignore cleanup errors
+    }
+    state.isSubscribed = false;
+  }
+
+  async function toggleProcessed(txId, checked, inputEl) {
+    const tx = state.transactions.find((t) => t.id === txId);
+    if (!tx) return;
+
+    const previous = Boolean(tx.is_processed_by_planner);
+    tx.is_processed_by_planner = checked;
+    renderBoard();
+
+    try {
+      await pb.collection('gate_transactions').update(txId, {
+        is_processed_by_planner: checked,
+      });
+      showToast(checked ? `Ditandai sudah diinput: ${tx.license_plate}` : `Status dikembalikan: ${tx.license_plate}`);
+    } catch (err) {
+      tx.is_processed_by_planner = previous;
+      if (inputEl) inputEl.checked = previous;
+      renderBoard();
+      showToast(`Gagal memperbarui status: ${err?.message || 'Coba lagi'}`);
+    }
+  }
+
+  function openLightbox(txId, photoIndex) {
+    const tx = state.transactions.find((t) => t.id === txId);
+    if (!tx) return;
+    const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
+    const photos = collectTxPhotos(tx, items);
+    if (!photos.length) return;
+
+    state.lightbox.photos = photos;
+    state.lightbox.index = Math.max(0, Math.min(photoIndex, photos.length - 1));
+    state.lightbox.zoom = 1;
+    renderLightboxContent();
+    el.lightboxModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    el.lightboxCloseBtn.focus();
+  }
+
+  function renderLightboxContent() {
+    const { photos, index, zoom } = state.lightbox;
+    const current = photos[index];
+    if (!current) return;
+
+    el.lightboxTitle.textContent = current.label;
+    el.lightboxSubtitle.textContent = `Foto ${index + 1} dari ${photos.length} - Klik foto atau gunakan tombol +/- untuk zoom`;
+    el.lightboxImage.src = current.fullUrl;
+    el.lightboxImage.alt = current.label;
+    el.lightboxImage.style.transform = `scale(${zoom})`;
+    el.zoomResetBtn.textContent = `${Math.round(zoom * 100)}%`;
+    el.lightboxDownloadBtn.href = current.fullUrl;
+    el.lightboxDownloadBtn.setAttribute('download', current.filename);
+
+    if (photos.length > 1) {
+      el.lightboxThumbsBar.classList.remove('hidden');
+      el.lightboxThumbsBar.innerHTML = photos
+        .map(
+          (p, i) => `
+          <button
+            type="button"
+            data-lightbox-switch="${i}"
+            class="min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold shrink-0 border transition-colors ${
+              i === index
+                ? 'bg-cargo-600 text-white border-cargo-600'
+                : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+            }"
+          >${escapeHtml(p.label)}</button>`
+        )
+        .join('');
+    } else {
+      el.lightboxThumbsBar.classList.add('hidden');
+    }
+  }
+
+  function setLightboxZoom(nextZoom) {
+    state.lightbox.zoom = Math.max(0.5, Math.min(4, Number(nextZoom.toFixed(2))));
+    el.lightboxImage.style.transform = `scale(${state.lightbox.zoom})`;
+    el.zoomResetBtn.textContent = `${Math.round(state.lightbox.zoom * 100)}%`;
+  }
+
+  function closeLightbox() {
+    el.lightboxModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  function csvEscape(value) {
+    const str = String(value ?? '');
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function exportFilteredCsv() {
+    const rows = getFilteredTransactions();
+    if (!rows.length) {
+      showToast('Tidak ada data untuk diexport');
+      return;
+    }
+
+    const headers = [
+      'Tanggal',
+      'Shift',
+      'Jam',
+      'Arah',
+      'Nopol',
+      'Urutan_Kontainer',
+      'No_Kontainer',
+      'Kode_ISO',
+      'Valid_ISO',
+      'Ukuran',
+      'Muatan',
+      'Petugas',
+      'Status_Input',
+      'Waktu_Capture',
+    ];
+
+    const csvLines = [headers.join(',')];
+
+    for (const tx of rows) {
+      const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
+      if (items.length === 0) {
+        csvLines.push(
+          [
+            tx.shift_date,
+            tx.shift_type,
+            tx.display_time,
+            tx.direction,
+            tx.license_plate,
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            tx.officer_name,
+            tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
+            tx.captured_at,
+          ]
+            .map(csvEscape)
+            .join(',')
+        );
+      } else {
+        for (const item of items) {
+          csvLines.push(
+            [
+              tx.shift_date,
+              tx.shift_type,
+              tx.display_time,
+              tx.direction,
+              tx.license_plate,
+              item.sequence_order,
+              item.container_number,
+              item.iso_code || '',
+              item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
+              item.size_feet,
+              item.load_status,
+              tx.officer_name,
+              tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
+              tx.captured_at,
+            ]
+              .map(csvEscape)
+              .join(',')
+          );
+        }
+      }
+    }
+
+    const dateTag = el.filterDate.value || 'semua-tanggal';
+    const shiftTag = el.filterShift.value.toLowerCase();
+    const filename = `containergate_${dateTag}_${shiftTag}.csv`;
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`CSV diunduh: ${filename}`);
+  }
+
+  function showBoardView() {
+    const model = pb.authStore.record;
+    el.userNameDisplay.textContent = model?.name || model?.email || 'Planner';
+    el.userRoleDisplay.textContent = model?.role || 'tim';
+    el.loginView.classList.add('hidden');
+    el.boardView.classList.remove('hidden');
+    updateSoundButtonUI();
+    loadAllData();
+    startRealtimeSubscriptions();
+  }
+
+  function showLoginView() {
+    stopRealtimeSubscriptions();
+    el.boardView.classList.add('hidden');
+    el.loginView.classList.remove('hidden');
+    el.loginError.classList.add('hidden');
+    el.loginEmail.focus();
+  }
+
+  function handleLogout() {
+    pb.authStore.clear();
+    state.transactions = [];
+    state.containersByTx.clear();
+    showLoginView();
+  }
+
+  // Event Listeners
+  el.loginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = el.loginEmail.value.trim();
+    const password = el.loginPassword.value;
+
+    el.loginError.classList.add('hidden');
+
+    if (!email || !password) {
+      el.loginError.textContent = 'Email dan kata sandi wajib diisi.';
+      el.loginError.classList.remove('hidden');
+      return;
+    }
+
+    el.loginSubmitBtn.disabled = true;
+    el.loginSubmitBtn.textContent = 'Memeriksa akun...';
+
+    try {
+      await pb.collection('users').authWithPassword(email, password);
+      el.loginPassword.value = '';
+      showBoardView();
+    } catch (err) {
+      el.loginError.textContent = err?.status === 400
+        ? 'Email atau kata sandi tidak cocok.'
+        : (err?.message || 'Gagal terhubung ke server PocketBase.');
+      el.loginError.classList.remove('hidden');
+    } finally {
+      el.loginSubmitBtn.disabled = false;
+      el.loginSubmitBtn.textContent = 'Masuk ke Papan Planner';
+    }
+  });
+
+  el.logoutBtn.addEventListener('click', handleLogout);
+  el.logoutBtnMobile.addEventListener('click', handleLogout);
+
+  el.soundToggleBtn.addEventListener('click', () => {
+    state.soundEnabled = !state.soundEnabled;
+    localStorage.setItem('cg_sound_enabled', String(state.soundEnabled));
+    updateSoundButtonUI();
+    if (state.soundEnabled) playNotificationChime();
+  });
+
+  el.refreshBtn.addEventListener('click', () => loadAllData());
+  el.retryLoadBtn.addEventListener('click', () => loadAllData());
+  el.exportCsvBtn.addEventListener('click', exportFilteredCsv);
+
+  el.filterDate.addEventListener('change', renderBoard);
+  el.clearDateBtn.addEventListener('click', () => {
+    el.filterDate.value = '';
+    renderBoard();
+  });
+  el.filterShift.addEventListener('change', renderBoard);
+  el.filterStatus.addEventListener('change', renderBoard);
+  el.searchInput.addEventListener('input', renderBoard);
+  el.resetFiltersBtn.addEventListener('click', () => {
+    el.filterDate.value = getTodayDateString();
+    el.filterShift.value = 'ALL';
+    el.filterStatus.value = 'ALL';
+    el.searchInput.value = '';
+    renderBoard();
+  });
+
+  // Delegated actions for table and mobile cards
+  function handleBoardClick(e) {
+    const copyBtn = e.target.closest('[data-copy]');
+    if (copyBtn) {
+      copyToClipboard(copyBtn.getAttribute('data-copy'), copyBtn);
+      return;
+    }
+
+    const lbBtn = e.target.closest('[data-lightbox-tx]');
+    if (lbBtn) {
+      const txId = lbBtn.getAttribute('data-lightbox-tx');
+      const idx = Number(lbBtn.getAttribute('data-lightbox-idx') || 0);
+      openLightbox(txId, idx);
+    }
+  }
+
+  function handleBoardChange(e) {
+    const chk = e.target.closest('[data-toggle-processed]');
+    if (chk) {
+      const txId = chk.getAttribute('data-toggle-processed');
+      toggleProcessed(txId, chk.checked, chk);
+    }
+  }
+
+  el.txTableBody.addEventListener('click', handleBoardClick);
+  el.txTableBody.addEventListener('change', handleBoardChange);
+  el.mobileCardList.addEventListener('click', handleBoardClick);
+  el.mobileCardList.addEventListener('change', handleBoardChange);
+
+  // Lightbox controls
+  el.lightboxCloseBtn.addEventListener('click', closeLightbox);
+  el.zoomInBtn.addEventListener('click', () => setLightboxZoom(state.lightbox.zoom + 0.35));
+  el.zoomOutBtn.addEventListener('click', () => setLightboxZoom(state.lightbox.zoom - 0.35));
+  el.zoomResetBtn.addEventListener('click', () => setLightboxZoom(1));
+  el.lightboxImage.addEventListener('click', () => {
+    setLightboxZoom(state.lightbox.zoom > 1.1 ? 1 : 2);
+  });
+  el.lightboxStage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.2 : -0.2;
+    setLightboxZoom(state.lightbox.zoom + delta);
+  }, { passive: false });
+  el.lightboxThumbsBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-lightbox-switch]');
+    if (btn) {
+      state.lightbox.index = Number(btn.getAttribute('data-lightbox-switch'));
+      state.lightbox.zoom = 1;
+      renderLightboxContent();
+    }
+  });
+  el.lightboxModal.addEventListener('click', (e) => {
+    if (e.target === el.lightboxStage) closeLightbox();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el.lightboxModal.classList.contains('hidden')) {
+      closeLightbox();
+    }
+  });
+
+  // Boot
+  el.filterDate.value = getTodayDateString();
+  if (pb.authStore.isValid) {
+    showBoardView();
+  } else {
+    showLoginView();
+  }
+})();

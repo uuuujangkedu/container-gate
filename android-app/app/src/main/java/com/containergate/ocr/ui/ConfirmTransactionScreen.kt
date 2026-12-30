@@ -1,0 +1,583 @@
+package com.containergate.ocr.ui
+
+import android.app.TimePickerDialog
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.DirectionType
+import com.containergate.ocr.data.local.LoadStatus
+import com.containergate.ocr.data.local.TransactionWithContainers
+import com.containergate.ocr.data.remote.SyncApiService
+import com.containergate.ocr.data.repository.ContainerDraft
+import com.containergate.ocr.data.repository.GateRepository
+import com.containergate.ocr.media.WhatsAppShareHelper
+import com.containergate.ocr.ocr.ContainerIsoParser
+import com.containergate.ocr.ui.theme.GateColors
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Calendar
+
+data class ConfirmTransactionInput(
+    val existingTx: TransactionWithContainers? = null,
+    val captureBundle: CaptureBundleResult? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConfirmTransactionScreen(
+    input: ConfirmTransactionInput,
+    repository: GateRepository,
+    whatsAppShareHelper: WhatsAppShareHelper,
+    onCancel: () -> Unit,
+    onSaved: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val existing = input.existingTx
+    val capture = input.captureBundle
+
+    var direction by remember {
+        mutableStateOf(existing?.transaction?.direction ?: DirectionType.IN)
+    }
+    var displayTimeMillis by remember {
+        mutableLongStateOf(existing?.transaction?.displayTimeMillis ?: System.currentTimeMillis())
+    }
+    var licensePlate by remember {
+        mutableStateOf(
+            existing?.transaction?.licensePlate
+                ?: capture?.plateOcr?.licensePlate
+                ?: ""
+        )
+    }
+    val truckPhotoPath = existing?.transaction?.truckPhotoPath
+        ?: capture?.truckPhotoPath
+        ?: ""
+
+    val containerDrafts = remember {
+        mutableStateListOf<ContainerDraft>().apply {
+            if (existing != null && existing.sortedContainers.isNotEmpty()) {
+                existing.sortedContainers.forEach { c ->
+                    add(
+                        ContainerDraft(
+                            clientItemId = c.clientItemId,
+                            containerNumber = c.containerNumber,
+                            isoCode = c.isoCode.orEmpty(),
+                            sizeFeet = c.sizeFeet,
+                            loadStatus = c.loadStatus,
+                            isIsoValid = c.isIsoValid,
+                            containerPhotoPath = c.containerPhotoPath,
+                            remoteRecordId = c.remoteRecordId
+                        )
+                    )
+                }
+            } else if (capture != null) {
+                add(
+                    ContainerDraft(
+                        containerNumber = capture.container1Ocr.containerNumber,
+                        isoCode = capture.container1Ocr.isoCode.orEmpty(),
+                        sizeFeet = capture.container1Ocr.sizeFeet,
+                        loadStatus = LoadStatus.FL,
+                        isIsoValid = capture.container1Ocr.isIsoValid,
+                        containerPhotoPath = capture.container1PhotoPath
+                    )
+                )
+                if (capture.container2PhotoPath != null || capture.container2Ocr != null) {
+                    val c2 = capture.container2Ocr
+                    add(
+                        ContainerDraft(
+                            containerNumber = c2?.containerNumber.orEmpty(),
+                            isoCode = c2?.isoCode.orEmpty(),
+                            sizeFeet = c2?.sizeFeet ?: ContainerSize.FT_20,
+                            loadStatus = LoadStatus.FL,
+                            isIsoValid = c2?.isIsoValid ?: false,
+                            containerPhotoPath = capture.container2PhotoPath.orEmpty()
+                        )
+                    )
+                }
+            } else {
+                add(ContainerDraft())
+            }
+        }
+    }
+
+    var isSaving by remember { mutableStateOf(false) }
+
+    fun saveAndFinish(shareToWa: Boolean) {
+        if (licensePlate.isBlank()) {
+            Toast.makeText(context, "Nomor polisi wajib diisi.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (containerDrafts.isEmpty() || containerDrafts.any { it.containerNumber.isBlank() }) {
+            Toast.makeText(context, "Nomor kontainer wajib diisi.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isSaving = true
+        scope.launch {
+            val validatedDrafts = containerDrafts.map { draft ->
+                val cleanNum = draft.containerNumber.trim().uppercase()
+                draft.copy(
+                    containerNumber = cleanNum,
+                    isIsoValid = ContainerIsoParser.isValidIso6346(cleanNum)
+                )
+            }
+            val saved = repository.saveTransaction(
+                existingTxId = existing?.transaction?.id,
+                existingClientTxId = existing?.transaction?.clientTxId,
+                existingRemoteId = existing?.transaction?.remoteRecordId,
+                existingCapturedAtMillis = existing?.transaction?.capturedAtMillis,
+                licensePlate = licensePlate,
+                direction = direction,
+                displayTimeMillis = displayTimeMillis,
+                truckPhotoPath = truckPhotoPath,
+                containers = validatedDrafts
+            )
+            isSaving = false
+            if (shareToWa) {
+                whatsAppShareHelper.shareTransaction(saved)
+            } else {
+                Toast.makeText(context, "Transaksi tersimpan & masuk antrean sinkronisasi.", Toast.LENGTH_SHORT).show()
+            }
+            onSaved()
+        }
+    }
+
+    Scaffold(
+        containerColor = GateColors.PaperBg,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = if (existing != null) "Edit Transaksi Gerbang" else "Konfirmasi & Edit Scan",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = Color.White
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = GateColors.HarborNavy,
+                    titleContentColor = Color.White
+                )
+            )
+        },
+        bottomBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GateColors.CardSurface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { saveAndFinish(shareToWa = false) },
+                    enabled = !isSaving,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Simpan Saja", fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = { saveAndFinish(shareToWa = true) },
+                    enabled = !isSaving,
+                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Simpan & Kirim WA", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Direction + Time Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                border = BorderStroke(1.dp, GateColors.BorderSlate),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = { direction = DirectionType.IN },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (direction == DirectionType.IN) GateColors.EmeraldText else GateColors.PaperBg,
+                                contentColor = if (direction == DirectionType.IN) Color.White else GateColors.InkPrimary
+                            )
+                        ) {
+                            Text("MASUK (IN)", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { direction = DirectionType.OUT },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (direction == DirectionType.OUT) GateColors.CobaltText else GateColors.PaperBg,
+                                contentColor = if (direction == DirectionType.OUT) Color.White else GateColors.InkPrimary
+                            )
+                        ) {
+                            Text("KELUAR (OUT)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Jam Transaksi", fontSize = 12.sp, color = GateColors.InkSecondary)
+                            Text(
+                                text = SyncApiService.formatDisplayTime(displayTimeMillis),
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                color = GateColors.InkPrimary
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val cal = Calendar.getInstance().apply { timeInMillis = displayTimeMillis }
+                                TimePickerDialog(
+                                    context,
+                                    { _, hour, minute ->
+                                        val updated = Calendar.getInstance().apply {
+                                            timeInMillis = displayTimeMillis
+                                            set(Calendar.HOUR_OF_DAY, hour)
+                                            set(Calendar.MINUTE, minute)
+                                        }
+                                        displayTimeMillis = updated.timeInMillis
+                                    },
+                                    cal.get(Calendar.HOUR_OF_DAY),
+                                    cal.get(Calendar.MINUTE),
+                                    true
+                                ).show()
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ubah Jam", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            // Truck / License Plate Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                border = BorderStroke(1.dp, GateColors.BorderSlate),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (truckPhotoPath.isNotBlank() && File(truckPhotoPath).exists()) {
+                        AsyncImage(
+                            model = File(truckPhotoPath),
+                            contentDescription = "Foto truk",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(GateColors.PaperBg)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = licensePlate,
+                        onValueChange = { licensePlate = it.uppercase() },
+                        label = { Text("Nomor Polisi (Nopol)") },
+                        placeholder = { Text("B 9216 UIZ") },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Container Cards (1 or 2)
+            containerDrafts.forEachIndexed { index, draft ->
+                val isValidIso = ContainerIsoParser.isValidIso6346(draft.containerNumber)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                    border = BorderStroke(1.dp, GateColors.BorderSlate),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Kontainer ${index + 1}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = GateColors.InkPrimary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (isValidIso) GateColors.EmeraldBg else GateColors.AmberBg,
+                                            RoundedCornerShape(6.dp)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (isValidIso) "ISO 6346 Valid" else "Perlu Cek Manual",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isValidIso) GateColors.EmeraldText else GateColors.AmberText
+                                    )
+                                }
+                            }
+
+                            if (containerDrafts.size > 1) {
+                                IconButton(
+                                    onClick = { containerDrafts.removeAt(index) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Hapus kontainer ${index + 1}",
+                                        tint = GateColors.DangerText
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (draft.containerPhotoPath.isNotBlank() && File(draft.containerPhotoPath).exists()) {
+                                AsyncImage(
+                                    model = File(draft.containerPhotoPath),
+                                    contentDescription = "Foto kontainer ${index + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(GateColors.PaperBg)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = draft.containerNumber,
+                                onValueChange = { raw ->
+                                    val upper = raw.uppercase().replace(" ", "")
+                                    containerDrafts[index] = draft.copy(
+                                        containerNumber = upper,
+                                        isIsoValid = ContainerIsoParser.isValidIso6346(upper)
+                                    )
+                                },
+                                label = { Text("Nomor Kontainer (11 karakter)") },
+                                placeholder = { Text("EGSU1285244") },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = draft.isoCode,
+                                onValueChange = { raw ->
+                                    val upper = raw.uppercase().take(4)
+                                    val inferredSize = if (upper.isNotEmpty()) {
+                                        ContainerIsoParser.inferSizeFromIsoCode(upper)
+                                    } else {
+                                        draft.sizeFeet
+                                    }
+                                    containerDrafts[index] = draft.copy(
+                                        isoCode = upper,
+                                        sizeFeet = inferredSize
+                                    )
+                                },
+                                label = { Text("Kode ISO") },
+                                placeholder = { Text("45G1") },
+                                singleLine = true,
+                                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            ToggleSegment(
+                                options = listOf(ContainerSize.FT_20, ContainerSize.FT_40),
+                                selected = draft.sizeFeet,
+                                onSelect = { containerDrafts[index] = draft.copy(sizeFeet = it) },
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            ToggleSegment(
+                                options = listOf(LoadStatus.FL, LoadStatus.MT),
+                                selected = draft.loadStatus,
+                                onSelect = { containerDrafts[index] = draft.copy(loadStatus = it) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (containerDrafts.size < 2) {
+                OutlinedButton(
+                    onClick = { containerDrafts.add(ContainerDraft(sizeFeet = ContainerSize.FT_20)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Tambah Kontainer ke-2 (Combo)", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToggleSegment(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        options.forEach { opt ->
+            val isSelected = selected == opt
+            Button(
+                onClick = { onSelect(opt) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isSelected) GateColors.HarborNavy else GateColors.PaperBg,
+                    contentColor = if (isSelected) Color.White else GateColors.InkPrimary
+                )
+            ) {
+                Text(opt, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+    }
+}

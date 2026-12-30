@@ -1,0 +1,102 @@
+package com.containergate.ocr
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.containergate.ocr.ui.CameraCaptureScreen
+import com.containergate.ocr.ui.ConfirmTransactionInput
+import com.containergate.ocr.ui.ConfirmTransactionScreen
+import com.containergate.ocr.ui.DashboardScreen
+import com.containergate.ocr.ui.ServerSettingsScreen
+import com.containergate.ocr.ui.theme.ContainerGateTheme
+import kotlinx.coroutines.launch
+
+private sealed interface AppScreen {
+    data object Settings : AppScreen
+    data object Dashboard : AppScreen
+    data object Camera : AppScreen
+    data class Confirm(val input: ConfirmTransactionInput) : AppScreen
+}
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val container = (application as ContainerGateApp).container
+
+        setContent {
+            ContainerGateTheme {
+                val session by container.repository.sessionFlow.collectAsState()
+                val scope = rememberCoroutineScope()
+
+                var currentScreen by remember {
+                    mutableStateOf<AppScreen>(
+                        if (session.isConfigured) AppScreen.Dashboard else AppScreen.Settings
+                    )
+                }
+
+                when (val screen = currentScreen) {
+                    AppScreen.Settings -> {
+                        ServerSettingsScreen(
+                            session = session,
+                            repository = container.repository,
+                            canNavigateBack = session.isConfigured,
+                            onAuthenticated = { currentScreen = AppScreen.Dashboard },
+                            onBack = { currentScreen = AppScreen.Dashboard }
+                        )
+                    }
+
+                    AppScreen.Dashboard -> {
+                        DashboardScreen(
+                            session = session,
+                            repository = container.repository,
+                            whatsAppShareHelper = container.whatsAppShareHelper,
+                            shiftExportManager = container.shiftExportManager,
+                            onStartScan = { currentScreen = AppScreen.Camera },
+                            onEditTransaction = { txId ->
+                                scope.launch {
+                                    val existing = container.repository.getTransaction(txId)
+                                    if (existing != null) {
+                                        currentScreen = AppScreen.Confirm(
+                                            ConfirmTransactionInput(existingTx = existing)
+                                        )
+                                    }
+                                }
+                            },
+                            onOpenSettings = { currentScreen = AppScreen.Settings }
+                        )
+                    }
+
+                    AppScreen.Camera -> {
+                        CameraCaptureScreen(
+                            photoStorage = container.photoStorage,
+                            ocrProcessor = container.ocrProcessor,
+                            onCancel = { currentScreen = AppScreen.Dashboard },
+                            onCaptureComplete = { bundle ->
+                                currentScreen = AppScreen.Confirm(
+                                    ConfirmTransactionInput(captureBundle = bundle)
+                                )
+                            }
+                        )
+                    }
+
+                    is AppScreen.Confirm -> {
+                        ConfirmTransactionScreen(
+                            input = screen.input,
+                            repository = container.repository,
+                            whatsAppShareHelper = container.whatsAppShareHelper,
+                            onCancel = { currentScreen = AppScreen.Dashboard },
+                            onSaved = { currentScreen = AppScreen.Dashboard }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,182 @@
+package com.containergate.ocr.data.repository
+
+import android.content.Context
+import com.containergate.ocr.data.local.ContainerItemEntity
+import com.containergate.ocr.data.local.GateDao
+import com.containergate.ocr.data.local.GateTransactionEntity
+import com.containergate.ocr.data.local.SessionPreferences
+import com.containergate.ocr.data.local.ShiftSessionEntity
+import com.containergate.ocr.data.local.ShiftType
+import com.containergate.ocr.data.local.SyncStatus
+import com.containergate.ocr.data.local.TransactionWithContainers
+import com.containergate.ocr.data.local.UserSessionState
+import com.containergate.ocr.data.remote.LoginResult
+import com.containergate.ocr.data.remote.SyncApiService
+import com.containergate.ocr.worker.TransactionSyncWorker
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+data class ContainerDraft(
+    val clientItemId: String = UUID.randomUUID().toString(),
+    val containerNumber: String = "",
+    val isoCode: String = "",
+    val sizeFeet: String = "40'",
+    val loadStatus: String = "FL",
+    val isIsoValid: Boolean = false,
+    val containerPhotoPath: String = "",
+    val remoteRecordId: String? = null
+)
+
+class GateRepository(
+    private val context: Context,
+    private val dao: GateDao,
+    private val sessionPreferences: SessionPreferences,
+    private val syncApiService: SyncApiService
+) {
+    val sessionFlow: StateFlow<UserSessionState> = sessionPreferences.session
+
+    fun observeActiveShift(): Flow<ShiftSessionEntity?> = dao.observeActiveShift()
+
+    fun observeTransactionsForShift(shiftId: Long): Flow<List<TransactionWithContainers>> =
+        dao.observeTransactionsByShift(shiftId)
+
+    fun observePendingSyncCount(): Flow<Int> = dao.observePendingSyncCount()
+
+    suspend fun getTransaction(txId: Long): TransactionWithContainers? =
+        dao.getTransactionWithContainers(txId)
+
+    suspend fun getTransactionsForExport(shiftId: Long): List<TransactionWithContainers> =
+        dao.getTransactionsForExport(shiftId)
+
+    suspend fun ensureActiveShift(): ShiftSessionEntity {
+        val current = dao.getActiveShift()
+        if (current != null) return current
+
+        val today = todayDateString()
+        val defaultShift = defaultShiftType()
+        val officer = sessionPreferences.getCurrent().officerName.ifBlank { "Petugas Gerbang" }
+        return switchShift(today, defaultShift, officer)
+    }
+
+    suspend fun switchShift(shiftDate: String, shiftType: String, officerName: String): ShiftSessionEntity {
+        val cleanOfficer = officerName.trim().ifBlank { "Petugas Gerbang" }
+        sessionPreferences.updateOfficerName(cleanOfficer)
+        dao.deactivateAllShifts()
+        val existing = dao.findShift(shiftDate, shiftType)
+        return if (existing != null) {
+            dao.activateShift(existing.id, cleanOfficer)
+            existing.copy(isActive = true, officerName = cleanOfficer)
+        } else {
+            val newShift = ShiftSessionEntity(
+                shiftDate = shiftDate,
+                shiftType = shiftType,
+                officerName = cleanOfficer,
+                isActive = true
+            )
+            val id = dao.insertShift(newShift)
+            newShift.copy(id = id)
+        }
+    }
+
+    suspend fun saveTransaction(
+        existingTxId: Long?,
+        existingClientTxId: String?,
+        existingRemoteId: String?,
+        existingCapturedAtMillis: Long?,
+        licensePlate: String,
+        direction: String,
+        displayTimeMillis: Long,
+        truckPhotoPath: String,
+        containers: List<ContainerDraft>
+    ): TransactionWithContainers {
+        val shift = ensureActiveShift()
+        val officer = sessionPreferences.getCurrent().officerName.ifBlank { shift.officerName }
+        val now = System.currentTimeMillis()
+
+        val txEntity = GateTransactionEntity(
+            id = existingTxId ?: 0L,
+            clientTxId = existingClientTxId ?: UUID.randomUUID().toString(),
+            shiftSessionId = shift.id,
+            shiftDate = shift.shiftDate,
+            shiftType = shift.shiftType,
+            officerName = officer,
+            licensePlate = licensePlate.trim().uppercase(),
+            direction = direction,
+            capturedAtMillis = existingCapturedAtMillis ?: now,
+            displayTimeMillis = displayTimeMillis,
+            truckPhotoPath = truckPhotoPath,
+            syncStatus = SyncStatus.PENDING,
+            remoteRecordId = existingRemoteId,
+            lastSyncError = null
+        )
+
+        val containerEntities = containers.mapIndexed { idx, draft ->
+            ContainerItemEntity(
+                clientItemId = draft.clientItemId,
+                transactionId = 0L,
+                sequenceOrder = idx + 1,
+                containerNumber = draft.containerNumber.trim().uppercase(),
+                isoCode = draft.isoCode.trim().uppercase().ifBlank { null },
+                sizeFeet = draft.sizeFeet,
+                loadStatus = draft.loadStatus,
+                isIsoValid = draft.isIsoValid,
+                containerPhotoPath = draft.containerPhotoPath,
+                remoteRecordId = draft.remoteRecordId
+            )
+        }
+
+        val savedId = dao.saveTransactionWithContainers(txEntity, containerEntities)
+        triggerSyncNow()
+        return dao.getTransactionWithContainers(savedId)
+            ?: TransactionWithContainers(txEntity.copy(id = savedId), containerEntities)
+    }
+
+    suspend fun deleteTransaction(txId: Long) {
+        dao.deleteTransaction(txId)
+    }
+
+    suspend fun login(serverUrl: String, email: String, password: String): Result<LoginResult> {
+        val result = syncApiService.loginWithPassword(serverUrl, email, password)
+        result.onSuccess { login ->
+            sessionPreferences.saveLoginSession(
+                serverUrl = serverUrl,
+                authToken = login.token,
+                userEmail = login.email,
+                officerName = login.name,
+                userRole = login.role
+            )
+            triggerSyncNow()
+        }
+        return result
+    }
+
+    fun enableOfflineMode(officerName: String, serverUrl: String) {
+        sessionPreferences.enableOfflineMode(officerName, serverUrl)
+    }
+
+    fun logout() {
+        sessionPreferences.logout()
+    }
+
+    fun triggerSyncNow() {
+        if (sessionPreferences.getCurrent().isAuthenticated) {
+            TransactionSyncWorker.enqueue(context)
+        }
+    }
+
+    companion object {
+        fun todayDateString(): String {
+            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        }
+
+        fun defaultShiftType(): String {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            return if (hour in 7..18) ShiftType.PAGI else ShiftType.MALAM
+        }
+    }
+}

@@ -1,0 +1,25 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+
+# PocketBase runtime data (SQLite DB + uploaded photos)
+backend/pb_data/
+
+# Android / Gradle build outputs & local SDK paths
+android-app/local.properties
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/.cxx/
+android-app/captures/
+android-app/*.apk
+android-app/*.aab
+*.keystore
+*.jks
+
+# Logs & temporary files
+*.log
+*.tmp
