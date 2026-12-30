@@ -2,12 +2,15 @@ package com.containergate.ocr
 
 import android.graphics.Color
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +49,49 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf<AppScreen>(
                         if (session.isConfigured) AppScreen.Dashboard else AppScreen.Settings
                     )
+                }
+                var lastBackPressMillis by remember { mutableLongStateOf(0L) }
+
+                BackHandler(enabled = currentScreen != AppScreen.Camera) {
+                    when (currentScreen) {
+                        is AppScreen.Confirm -> {
+                            currentScreen = AppScreen.Dashboard
+                        }
+
+                        AppScreen.Settings -> {
+                            if (session.isConfigured) {
+                                currentScreen = AppScreen.Dashboard
+                            } else {
+                                val now = System.currentTimeMillis()
+                                if (now - lastBackPressMillis < 2000L) {
+                                    moveTaskToBack(true)
+                                } else {
+                                    lastBackPressMillis = now
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Tekan kembali sekali lagi untuk keluar",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+
+                        AppScreen.Dashboard -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBackPressMillis < 2000L) {
+                                moveTaskToBack(true)
+                            } else {
+                                lastBackPressMillis = now
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Tekan kembali sekali lagi untuk keluar",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+
+                        AppScreen.Camera -> Unit
+                    }
                 }
 
                 when (val screen = currentScreen) {

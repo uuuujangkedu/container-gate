@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -165,6 +166,19 @@ fun CameraCaptureScreen(
     }
 
     val capturedCount = listOfNotNull(truckFile, container1File, container2File).size
+
+    BackHandler(enabled = !isProcessingOcr) {
+        val currentPreview = previewFile
+        if (currentPreview != null) {
+            val isAlreadySaved = getFileForSlot(activeSlot)?.absolutePath == currentPreview.absolutePath
+            if (!isAlreadySaved) {
+                photoStorage.deletePhotoIfExists(currentPreview.absolutePath)
+            }
+            previewFile = null
+        } else {
+            onCancel()
+        }
+    }
 
     fun finishAndRunOcr(includeActivePreview: Boolean = false) {
         val tFile = if (includeActivePreview && activeSlot == CaptureSlot.TRUCK) previewFile else truckFile
