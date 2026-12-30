@@ -72,10 +72,10 @@ class GateRepository(
         val current = dao.getActiveShift()
         if (current != null) return current
 
-        val today = todayDateString()
         val defaultShift = defaultShiftType()
+        val shiftDate = defaultShiftDate()
         val officer = sessionPreferences.getCurrent().officerName.ifBlank { "Petugas Gerbang" }
-        return switchShift(today, defaultShift, officer)
+        return switchShift(shiftDate, defaultShift, officer)
     }
 
     suspend fun switchShift(shiftDate: String, shiftType: String, officerName: String): ShiftSessionEntity {
@@ -257,17 +257,35 @@ class GateRepository(
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         }
 
-        fun defaultShiftType(): String {
-            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            return if (hour in 7..18) ShiftType.PAGI else ShiftType.MALAM
+        /**
+         * Two-shift schedule:
+         * - PAGI : 08:00 - 20:00 (hours 08..19)
+         * - MALAM: 20:00 - 08:00 (hours 20..23 and 00..07 next day)
+         */
+        fun defaultShiftType(nowMillis: Long = System.currentTimeMillis()): String {
+            val hour = Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
+            return if (hour in 8..19) ShiftType.PAGI else ShiftType.MALAM
         }
 
         /**
-         * Resolves the calendar date of a transaction during Shift MALAM:
-         * - If captured after midnight (00:00..06:59) and display_time is pre-midnight (19:00..23:59),
-         *   the transaction belongs to the previous calendar day (shiftDate - 1 day).
-         * - If captured in the evening (19:00..23:59) and display_time is post-midnight (00:00..06:59),
-         *   the transaction belongs to the next calendar day (shiftDate + 1 day).
+         * Between 00:00 and 07:59, the active MALAM shift started on the previous calendar day.
+         */
+        fun defaultShiftDate(nowMillis: Long = System.currentTimeMillis()): String {
+            val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+            if (cal.get(Calendar.HOUR_OF_DAY) < 8) {
+                cal.add(Calendar.DAY_OF_YEAR, -1)
+            }
+            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        }
+
+        /**
+         * Resolves the real calendar date of a transaction under 08:00-20:00 / 20:00-08:00 shifts:
+         * - Shift PAGI (08:00-20:00): belongs to shiftDate.
+         * - Shift MALAM (20:00-08:00):
+         *   - Pre-midnight display time (20:00..23:59): belongs to the evening start date
+         *     (if shiftDate was created after midnight on D+1, steps back to D).
+         *   - Post-midnight display time (00:00..07:59): belongs to the morning end date
+         *     (if shiftDate is the evening start date D, advances to D+1).
          */
         fun resolveTransactionDate(
             shiftDate: String,
@@ -279,12 +297,14 @@ class GateRepository(
             val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val baseDate = runCatching { sdf.parse(shiftDate) }.getOrNull() ?: return shiftDate
 
-            val capHour = Calendar.getInstance().apply { timeInMillis = capturedAtMillis }.get(Calendar.HOUR_OF_DAY)
+            val capCal = Calendar.getInstance().apply { timeInMillis = capturedAtMillis }
+            val capDateStr = sdf.format(capCal.time)
+            val capHour = capCal.get(Calendar.HOUR_OF_DAY)
             val dispHour = Calendar.getInstance().apply { timeInMillis = displayTimeMillis }.get(Calendar.HOUR_OF_DAY)
 
             val dayOffset = when {
-                capHour < 7 && dispHour >= 19 -> -1
-                capHour >= 19 && dispHour < 7 -> 1
+                dispHour >= 20 && capHour < 8 && shiftDate == capDateStr -> -1
+                dispHour < 8 && (shiftDate < capDateStr || capHour >= 20) -> 1
                 else -> 0
             }
             if (dayOffset == 0) return shiftDate
@@ -292,6 +312,19 @@ class GateRepository(
             val cal = Calendar.getInstance().apply {
                 time = baseDate
                 add(Calendar.DAY_OF_YEAR, dayOffset)
+            }
+            return sdf.format(cal.time)
+        }
+
+        fun shiftLabel(shiftType: String): String =
+            if (shiftType == ShiftType.PAGI) "PAGI (08:00-20:00)" else "MALAM (20:00-08:00)"
+
+        fun addDays(ymd: String, deltaDays: Int): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = runCatching { sdf.parse(ymd) }.getOrNull() ?: return ymd
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, deltaDays)
             }
             return sdf.format(cal.time)
         }

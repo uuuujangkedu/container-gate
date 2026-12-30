@@ -8,11 +8,14 @@ import com.containergate.ocr.data.local.ContainerSize
 import com.containergate.ocr.data.local.DirectionType
 import com.containergate.ocr.data.local.LoadStatus
 import com.containergate.ocr.data.local.ShiftSessionEntity
+import com.containergate.ocr.data.local.ShiftType
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.remote.SyncApiService
+import com.containergate.ocr.data.repository.GateRepository
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.Calendar
 
 enum class ExportDirectionFilter(val label: String, val fileTag: String) {
     BOTH("Keduanya (IN & OUT)", "in_out"),
@@ -107,16 +110,16 @@ class ShiftExportManager(private val context: Context) {
 
     private fun buildDataSheet(name: String, list: List<TransactionWithContainers>): XlsxSheetData {
         val headers = listOf(
-            "No", "Tanggal", "Shift", "Jam", "Arah", "Nopol",
-            "Urutan", "No_Kontainer", "Kode_ISO", "Valid_ISO",
+            "No", "Tanggal_Shift", "Shift", "Tanggal_Aktual", "Jam", "Keterangan_Hari",
+            "Arah", "Nopol", "Urutan", "No_Kontainer", "Kode_ISO", "Valid_ISO",
             "Ukuran", "Tipe", "Muatan", "Petugas", "Status_Sync", "Waktu_Capture"
         )
         val widths = listOf(
-            5.0, 12.0, 8.0, 7.0, 6.0, 13.0,
-            8.0, 15.0, 9.0, 12.0,
+            5.0, 13.0, 18.0, 13.0, 7.0, 24.0,
+            6.0, 13.0, 8.0, 15.0, 9.0, 12.0,
             8.0, 8.0, 8.0, 16.0, 12.0, 24.0
         )
-        val rows = buildFlatRows(list)
+        val rows = buildFlatRows(list, includeDayDivider = true)
         return XlsxSheetData(name = name, headers = headers, rows = rows, columnWidths = widths)
     }
 
@@ -132,10 +135,15 @@ class ShiftExportManager(private val context: Context) {
         val fl = all.count { it.loadStatus == LoadStatus.FL }
         val mt = all.count { it.loadStatus == LoadStatus.MT }
 
+        val firstShiftType = list.firstOrNull()?.transaction?.shiftType ?: ShiftType.PAGI
+        val datesCovered = list.map { it.transaction.shiftDate }.distinct().sorted().joinToString(" -> ")
+
         return XlsxSheetData(
             name = "Ringkasan",
-            headers = listOf("Metrik", "Jumlah"),
+            headers = listOf("Metrik", "Nilai"),
             rows = listOf(
+                listOf("Shift", GateRepository.shiftLabel(firstShiftType)),
+                listOf("Tanggal Tercakup", datesCovered),
                 listOf("Total Truk", list.size.toString()),
                 listOf("Total Box Kontainer", all.size.toString()),
                 listOf("IN Total (Box)", inContainers.size.toString()),
@@ -149,19 +157,19 @@ class ShiftExportManager(private val context: Context) {
                 listOf("Full (FL)", fl.toString()),
                 listOf("Empty (MT)", mt.toString())
             ),
-            columnWidths = listOf(24.0, 12.0)
+            columnWidths = listOf(24.0, 28.0)
         )
     }
 
     private fun writeCsvFile(outFile: File, filtered: List<TransactionWithContainers>) {
         val headers = listOf(
-            "No", "Tanggal", "Shift", "Jam", "Arah", "Nopol",
-            "Urutan_Kontainer", "No_Kontainer", "Kode_ISO", "Valid_ISO",
+            "No", "Tanggal_Shift", "Shift", "Tanggal_Aktual", "Jam", "Keterangan_Hari",
+            "Arah", "Nopol", "Urutan_Kontainer", "No_Kontainer", "Kode_ISO", "Valid_ISO",
             "Ukuran", "Tipe_Kontainer", "Muatan", "Petugas", "Status_Sync", "Waktu_Capture"
         )
         val sb = StringBuilder()
         sb.appendLine(headers.joinToString(","))
-        buildFlatRows(filtered).forEach { row ->
+        buildFlatRows(filtered, includeDayDivider = false).forEach { row ->
             sb.appendLine(row.joinToString(",") { csvEscape(it) })
         }
         FileOutputStream(outFile).use { fos ->
@@ -170,20 +178,42 @@ class ShiftExportManager(private val context: Context) {
         }
     }
 
-    private fun buildFlatRows(list: List<TransactionWithContainers>): List<List<String>> {
+    private fun buildFlatRows(
+        list: List<TransactionWithContainers>,
+        includeDayDivider: Boolean
+    ): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         var rowNo = 1
+        var lastActualDate: String? = null
+
         for (txWithItems in list) {
             val tx = txWithItems.transaction
             val displayTime = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
             val capturedIso = SyncApiService.formatIso8601(tx.capturedAtMillis)
+            val dispHour = Calendar.getInstance().apply { timeInMillis = tx.displayTimeMillis }.get(Calendar.HOUR_OF_DAY)
+            val isNextDay = tx.shiftType == ShiftType.MALAM && dispHour < 8
+            val shiftStartDate = if (isNextDay) GateRepository.addDays(tx.shiftDate, -1) else tx.shiftDate
+            val shiftLabel = GateRepository.shiftLabel(tx.shiftType)
+            val dayNote = if (isNextDay) "Ganti Hari (+1)" else "Hari Shift"
+
+            if (includeDayDivider && lastActualDate != null && tx.shiftDate != lastActualDate) {
+                rows.add(
+                    listOf(
+                        "", shiftStartDate, shiftLabel, tx.shiftDate, "00:00",
+                        "--- GANTI HARI: ${tx.shiftDate} ---",
+                        "", "", "", "", "", "", "", "", "", "", "", ""
+                    )
+                )
+            }
+            lastActualDate = tx.shiftDate
+
             val items = txWithItems.sortedContainers
 
             if (items.isEmpty()) {
                 rows.add(
                     listOf(
-                        (rowNo++).toString(), tx.shiftDate, tx.shiftType, displayTime, tx.direction,
-                        tx.licensePlate, "", "", "", "", "", "", "", tx.officerName, tx.syncStatus, capturedIso
+                        (rowNo++).toString(), shiftStartDate, shiftLabel, tx.shiftDate, displayTime, dayNote,
+                        tx.direction, tx.licensePlate, "", "", "", "", "", "", "", tx.officerName, tx.syncStatus, capturedIso
                     )
                 )
             } else {
@@ -191,9 +221,11 @@ class ShiftExportManager(private val context: Context) {
                     rows.add(
                         listOf(
                             (rowNo++).toString(),
+                            shiftStartDate,
+                            shiftLabel,
                             tx.shiftDate,
-                            tx.shiftType,
                             displayTime,
+                            dayNote,
                             tx.direction,
                             tx.licensePlate,
                             item.sequenceOrder.toString(),

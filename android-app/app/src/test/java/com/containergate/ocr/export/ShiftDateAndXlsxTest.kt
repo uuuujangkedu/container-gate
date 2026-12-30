@@ -19,19 +19,36 @@ class ShiftDateAndXlsxTest {
     }
 
     @Test
-    fun `maps pre-midnight night-shift display time to previous calendar day`() {
-        val capturedAt = timeAt(2026, Calendar.DECEMBER, 31, 3, 2)
+    fun `maps night-shift 20-08 dates accurately across midnight rollover`() {
+        val capturedPostMidnight = timeAt(2026, Calendar.DECEMBER, 31, 3, 2)
         val displayPreMidnight = timeAt(2026, Calendar.DECEMBER, 31, 23, 44)
         val displayPostMidnight = timeAt(2026, Calendar.DECEMBER, 31, 3, 28)
 
+        // Legacy shift created on Dec 31 after midnight: 23:44 steps back to Dec 30, 03:28 stays Dec 31
         assertEquals(
             "2026-12-30",
-            GateRepository.resolveTransactionDate("2026-12-31", ShiftType.MALAM, capturedAt, displayPreMidnight)
+            GateRepository.resolveTransactionDate("2026-12-31", ShiftType.MALAM, capturedPostMidnight, displayPreMidnight)
         )
         assertEquals(
             "2026-12-31",
-            GateRepository.resolveTransactionDate("2026-12-31", ShiftType.MALAM, capturedAt, displayPostMidnight)
+            GateRepository.resolveTransactionDate("2026-12-31", ShiftType.MALAM, capturedPostMidnight, displayPostMidnight)
         )
+
+        // Shift started on Dec 30 (20:00-08:00): 23:44 stays Dec 30, 03:28 advances to Dec 31
+        assertEquals(
+            "2026-12-30",
+            GateRepository.resolveTransactionDate("2026-12-30", ShiftType.MALAM, capturedPostMidnight, displayPreMidnight)
+        )
+        assertEquals(
+            "2026-12-31",
+            GateRepository.resolveTransactionDate("2026-12-30", ShiftType.MALAM, capturedPostMidnight, displayPostMidnight)
+        )
+
+        // Auto shift date at 04:19 on Dec 31 belongs to Shift MALAM starting Dec 30
+        val earlyMorning = timeAt(2026, Calendar.DECEMBER, 31, 4, 19)
+        assertEquals(ShiftType.MALAM, GateRepository.defaultShiftType(earlyMorning))
+        assertEquals("2026-12-30", GateRepository.defaultShiftDate(earlyMorning))
+        assertEquals(ShiftType.PAGI, GateRepository.defaultShiftType(timeAt(2026, Calendar.DECEMBER, 31, 8, 5)))
     }
 
     @Test

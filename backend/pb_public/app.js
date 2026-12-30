@@ -114,12 +114,65 @@
     toastBanner: document.getElementById('toastBanner'),
   };
 
-  function getTodayDateString() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
+  function formatDateYmd(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
+  }
+
+  function addDaysToYmd(ymd, deltaDays) {
+    if (!ymd) return '';
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setDate(d.getDate() + deltaDays);
+    return formatDateYmd(d);
+  }
+
+  function getActiveShiftDateString() {
+    const now = new Date();
+    // Shift MALAM runs 20:00 - 08:00: between 00:00 and 07:59, active shift started yesterday
+    if (now.getHours() < 8) {
+      now.setDate(now.getDate() - 1);
+    }
+    return formatDateYmd(now);
+  }
+
+  function getDisplayHour(displayTime) {
+    const str = String(displayTime || '').trim();
+    const parts = str.split(':');
+    const h = parseInt(parts[0], 10);
+    return Number.isFinite(h) ? h : -1;
+  }
+
+  /**
+   * Computes the operational Shift Date and Shift Type (PAGI 08:00-20:00 / MALAM 20:00-08:00)
+   * plus whether a transaction crossed midnight (+1 day) relative to its shift start date.
+   */
+  function getShiftMeta(tx) {
+    const actualDate = String(tx.shift_date || '').trim();
+    const hour = getDisplayHour(tx.display_time);
+    let shiftType = tx.shift_type || 'PAGI';
+    if (hour >= 8 && hour < 20) {
+      shiftType = 'PAGI';
+    } else if (hour >= 20 || (hour >= 0 && hour < 8)) {
+      shiftType = 'MALAM';
+    }
+    const isNextDay = shiftType === 'MALAM' && hour >= 0 && hour < 8;
+    const shiftStartDate = isNextDay ? addDaysToYmd(actualDate, -1) : actualDate;
+    const shiftWindow = shiftType === 'PAGI'
+      ? `${shiftStartDate} 08:00 - 20:00`
+      : `${shiftStartDate} 20:00 - ${addDaysToYmd(shiftStartDate, 1)} 08:00`;
+
+    return {
+      actualDate,
+      shiftStartDate,
+      shiftType,
+      shiftLabel: shiftType === 'PAGI' ? 'PAGI (08:00-20:00)' : 'MALAM (20:00-08:00)',
+      shiftWindow,
+      isNextDay,
+    };
   }
 
   let toastTimeout = null;
@@ -230,8 +283,19 @@
     const query = el.searchInput.value.trim().toLowerCase();
 
     return state.transactions.filter((tx) => {
-      if (selectedDate && tx.shift_date !== selectedDate) return false;
-      if (selectedShift !== 'ALL' && tx.shift_type !== selectedShift) return false;
+      const meta = getShiftMeta(tx);
+      if (selectedShift !== 'ALL' && meta.shiftType !== selectedShift) return false;
+      if (selectedDate) {
+        if (selectedShift === 'MALAM') {
+          // Shift MALAM on date D covers D 20:00-23:59 AND (D+1) 00:00-07:59
+          if (meta.shiftStartDate !== selectedDate) return false;
+        } else if (selectedShift === 'PAGI') {
+          if (meta.actualDate !== selectedDate) return false;
+        } else {
+          // ALL shifts on date D: match either actual date D or active shift starting on D
+          if (meta.shiftStartDate !== selectedDate && meta.actualDate !== selectedDate) return false;
+        }
+      }
       if (selectedDirection !== 'ALL' && tx.direction !== selectedDirection) return false;
       if (selectedStatus === 'PENDING' && tx.is_processed_by_planner) return false;
       if (selectedStatus === 'DONE' && !tx.is_processed_by_planner) return false;
@@ -447,6 +511,10 @@
           .join(' ');
 
         const checkboxId = `chk-desktop-${tx.id}`;
+        const meta = getShiftMeta(tx);
+        const dayChangeBadge = meta.isNextDay
+          ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 mt-1">Ganti Hari</span>'
+          : '';
 
         return `
           <tr class="${rowClasses}" data-tx-row="${escapeHtml(tx.id)}">
@@ -469,7 +537,8 @@
                 <span class="font-mono font-bold text-slate-900">${escapeHtml(tx.display_time)}</span>
                 ${dirBadge}
               </div>
-              <div class="text-xs text-slate-500 mt-1">${escapeHtml(tx.shift_date)} / ${escapeHtml(tx.shift_type)}</div>
+              <div class="text-xs text-slate-500 mt-1">${escapeHtml(meta.actualDate)} / ${escapeHtml(meta.shiftType)}</div>
+              ${dayChangeBadge}
             </td>
             <td class="py-3.5 px-3 align-top whitespace-nowrap">
               <div class="flex items-center gap-2">
@@ -519,6 +588,7 @@
             : '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">OUT</span>';
 
         const checkboxId = `chk-mobile-${tx.id}`;
+        const meta = getShiftMeta(tx);
         const cardClasses = [
           'p-4 space-y-3',
           tx.is_processed_by_planner ? 'row-processed' : '',
@@ -541,7 +611,7 @@
               </div>
               <div class="text-right shrink-0">
                 <div class="font-mono font-bold text-sm text-slate-900">${escapeHtml(tx.display_time)}</div>
-                <div class="text-[11px] text-slate-500">${escapeHtml(tx.shift_date)} / ${escapeHtml(tx.shift_type)}</div>
+                <div class="text-[11px] text-slate-500">${escapeHtml(meta.actualDate)} / ${escapeHtml(meta.shiftType)}${meta.isNextDay ? ' (Ganti Hari)' : ''}</div>
               </div>
             </div>
 
@@ -824,18 +894,22 @@
     return str;
   }
 
-  function buildExportRows(txList) {
+  function buildExportRows(txList, { includeDayDivider = false } = {}) {
     const ordered = txList.slice().sort((a, b) => {
-      const ka = `${a.shift_date || ''} ${a.display_time || ''}`;
-      const kb = `${b.shift_date || ''} ${b.display_time || ''}`;
+      const ma = getShiftMeta(a);
+      const mb = getShiftMeta(b);
+      const ka = `${ma.actualDate} ${a.display_time || ''}`;
+      const kb = `${mb.actualDate} ${b.display_time || ''}`;
       return ka.localeCompare(kb);
     });
 
     const headers = [
       'No',
-      'Tanggal',
+      'Tanggal_Shift',
       'Shift',
+      'Tanggal_Aktual',
       'Jam',
+      'Keterangan_Hari',
       'Arah',
       'Nopol',
       'Urutan_Kontainer',
@@ -852,14 +926,33 @@
 
     const dataRows = [];
     let rowNo = 1;
+    let lastActualDate = null;
+
     for (const tx of ordered) {
+      const meta = getShiftMeta(tx);
+      if (includeDayDivider && lastActualDate && meta.actualDate !== lastActualDate) {
+        dataRows.push([
+          '',
+          meta.shiftStartDate,
+          meta.shiftLabel,
+          meta.actualDate,
+          '00:00',
+          `--- GANTI HARI: ${meta.actualDate} ---`,
+          '', '', '', '', '', '', '', '', '', '', '', '',
+        ]);
+      }
+      lastActualDate = meta.actualDate;
+
+      const dayNote = meta.isNextDay ? 'Ganti Hari (+1)' : 'Hari Shift';
       const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
       if (items.length === 0) {
         dataRows.push([
           rowNo++,
-          tx.shift_date,
-          tx.shift_type,
+          meta.shiftStartDate,
+          meta.shiftLabel,
+          meta.actualDate,
           tx.display_time,
+          dayNote,
           tx.direction,
           compactCode(tx.license_plate),
           '',
@@ -877,9 +970,11 @@
         for (const item of items) {
           dataRows.push([
             rowNo++,
-            tx.shift_date,
-            tx.shift_type,
+            meta.shiftStartDate,
+            meta.shiftLabel,
+            meta.actualDate,
             tx.display_time,
+            dayNote,
             tx.direction,
             compactCode(tx.license_plate),
             item.sequence_order,
@@ -903,7 +998,14 @@
     const baseRows = getFilteredTransactions();
     const inCount = baseRows.filter((t) => t.direction === 'IN').length;
     const outCount = baseRows.filter((t) => t.direction === 'OUT').length;
-    el.exportSummaryInfo.textContent = `Data sesuai filter saat ini: ${baseRows.length} truk (${inCount} IN, ${outCount} OUT).`;
+    const dateLabel = el.filterDate.value || 'Semua tanggal';
+    const shiftSel = el.filterShift.value;
+    const shiftDesc = shiftSel === 'MALAM' && el.filterDate.value
+      ? `MALAM (${el.filterDate.value} 20:00 s/d ${addDaysToYmd(el.filterDate.value, 1)} 08:00)`
+      : shiftSel === 'PAGI'
+        ? `PAGI (${dateLabel} 08:00-20:00)`
+        : `${dateLabel} / Semua Shift`;
+    el.exportSummaryInfo.textContent = `Periode: ${shiftDesc}. Total: ${baseRows.length} truk (${inCount} IN, ${outCount} OUT).`;
     if (el.filterDirection && el.filterDirection.value !== 'ALL') {
       el.exportDirectionSelect.value = el.filterDirection.value;
     } else {
@@ -946,13 +1048,13 @@
 
       const wb = XLSX.utils.book_new();
       const colWidths = [
-        { wch: 5 }, { wch: 12 }, { wch: 8 }, { wch: 7 }, { wch: 6 },
-        { wch: 13 }, { wch: 8 }, { wch: 15 }, { wch: 9 }, { wch: 11 },
+        { wch: 5 }, { wch: 13 }, { wch: 18 }, { wch: 13 }, { wch: 7 }, { wch: 24 },
+        { wch: 6 }, { wch: 13 }, { wch: 8 }, { wch: 15 }, { wch: 9 }, { wch: 11 },
         { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 24 },
       ];
 
       function appendSheet(name, txSubset) {
-        const { headers, dataRows } = buildExportRows(txSubset);
+        const { headers, dataRows } = buildExportRows(txSubset, { includeDayDivider: true });
         const ws = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
         ws['!cols'] = colWidths;
         XLSX.utils.book_append_sheet(wb, ws, name);
@@ -970,7 +1072,9 @@
 
       // Summary sheet
       let in20 = 0; let in40 = 0; let out20 = 0; let out40 = 0; let fl = 0; let mt = 0;
+      const actualDates = new Set();
       for (const tx of selectedTx) {
+        actualDates.add(getShiftMeta(tx).actualDate);
         for (const c of (state.containersByTx.get(tx.id) || [])) {
           if (tx.direction === 'IN') {
             if (c.size_feet === "20'") in20++; else if (c.size_feet === "40'") in40++;
@@ -980,8 +1084,11 @@
           if (c.load_status === 'FL') fl++; else if (c.load_status === 'MT') mt++;
         }
       }
+      const datesSorted = Array.from(actualDates).sort();
       const summaryAoa = [
-        ['Metrik', 'Jumlah'],
+        ['Metrik', 'Nilai'],
+        ['Shift', el.filterShift.value === 'MALAM' ? 'MALAM (20:00-08:00)' : el.filterShift.value === 'PAGI' ? 'PAGI (08:00-20:00)' : 'Semua Shift'],
+        ['Tanggal Tercakup', datesSorted.join(' -> ') || dateTag],
         ['Total Truk', selectedTx.length],
         ['Total Box Kontainer', in20 + in40 + out20 + out40],
         ['IN Total (Box)', in20 + in40],
@@ -996,7 +1103,7 @@
         ['Empty (MT)', mt],
       ];
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryAoa);
-      wsSummary['!cols'] = [{ wch: 24 }, { wch: 12 }];
+      wsSummary['!cols'] = [{ wch: 24 }, { wch: 28 }];
       XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
 
       const filename = `containergate_${dateTag}_${shiftTag}_${dirTag}.xlsx`;
@@ -1007,7 +1114,7 @@
     }
 
     // CSV export
-    const { headers, dataRows } = buildExportRows(selectedTx);
+    const { headers, dataRows } = buildExportRows(selectedTx, { includeDayDivider: false });
     const csvLines = [headers.join(','), ...dataRows.map((row) => row.map(csvEscape).join(','))];
     const filename = `containergate_${dateTag}_${shiftTag}_${dirTag}.csv`;
     const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
@@ -1190,7 +1297,7 @@
   el.filterStatus.addEventListener('change', renderBoard);
   el.searchInput.addEventListener('input', renderBoard);
   el.resetFiltersBtn.addEventListener('click', () => {
-    el.filterDate.value = getTodayDateString();
+    el.filterDate.value = getActiveShiftDateString();
     el.filterShift.value = 'ALL';
     if (el.filterDirection) el.filterDirection.value = 'ALL';
     el.filterStatus.value = 'ALL';
@@ -1341,7 +1448,7 @@
   }
 
   // Boot
-  el.filterDate.value = getTodayDateString();
+  el.filterDate.value = getActiveShiftDateString();
   if (pb.authStore.isValid) {
     showBoardView();
   } else {

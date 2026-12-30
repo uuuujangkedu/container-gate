@@ -257,7 +257,7 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val shiftSubtitle = activeShift?.let {
-                                "Shift ${it.shiftType} | ${it.shiftDate} | ${it.officerName}"
+                                "${GateRepository.shiftLabel(it.shiftType)} | ${it.shiftDate} | ${it.officerName}"
                             } ?: "Menyiapkan shift..."
                             Text(
                                 text = shiftSubtitle,
@@ -1129,17 +1129,21 @@ private fun SwitchShiftDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(ShiftType.PAGI, ShiftType.MALAM).forEach { type ->
+                    listOf(
+                        ShiftType.PAGI to "PAGI (08-20)",
+                        ShiftType.MALAM to "MALAM (20-08)"
+                    ).forEach { (type, label) ->
                         val selected = shiftType == type
                         Button(
                             onClick = { shiftType = type },
                             modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (selected) GateColors.HarborNavy else GateColors.PaperBg,
                                 contentColor = if (selected) Color.White else GateColors.InkPrimary
                             )
                         ) {
-                            Text(type, fontWeight = FontWeight.Bold)
+                            Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }
