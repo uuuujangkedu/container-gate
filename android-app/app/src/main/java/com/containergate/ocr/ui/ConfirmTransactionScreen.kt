@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -132,6 +134,7 @@ fun ConfirmTransactionScreen(
     }
     var pendingGalleryTarget by remember { mutableStateOf<GalleryTarget?>(null) }
     var isScanningGallery by remember { mutableStateOf(false) }
+    var zoomPhoto by remember { mutableStateOf<ZoomPhotoRequest?>(null) }
 
     val containerDrafts = remember {
         mutableStateListOf<ContainerDraft>().apply {
@@ -510,15 +513,39 @@ fun ConfirmTransactionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (truckPhotoPath.isNotBlank() && File(truckPhotoPath).exists()) {
-                            AsyncImage(
-                                model = File(truckPhotoPath),
-                                contentDescription = "Foto truk",
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
-                                    .size(72.dp)
+                                    .size(76.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(GateColors.PaperBg)
-                            )
+                                    .clickable {
+                                        zoomPhoto = ZoomPhotoRequest(
+                                            title = if (licensePlate.isNotBlank()) "Foto Truk ($licensePlate)" else "Foto Truk",
+                                            filePath = truckPhotoPath
+                                        )
+                                    }
+                            ) {
+                                AsyncImage(
+                                    model = File(truckPhotoPath),
+                                    contentDescription = "Lihat dan perbesar foto truk",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(4.dp)
+                                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                        .padding(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ZoomIn,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
 
                         OutlinedTextField(
@@ -622,15 +649,44 @@ fun ConfirmTransactionScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (draft.containerPhotoPath.isNotBlank() && File(draft.containerPhotoPath).exists()) {
-                                AsyncImage(
-                                    model = File(draft.containerPhotoPath),
-                                    contentDescription = "Foto kontainer ${index + 1}",
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
-                                        .size(64.dp)
+                                        .size(68.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(GateColors.PaperBg)
-                                )
+                                        .clickable {
+                                            val label = if (draft.containerNumber.isNotBlank()) {
+                                                "Kontainer ${index + 1} (${draft.containerNumber})"
+                                            } else {
+                                                "Foto Kontainer ${index + 1}"
+                                            }
+                                            zoomPhoto = ZoomPhotoRequest(
+                                                title = label,
+                                                filePath = draft.containerPhotoPath
+                                            )
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = File(draft.containerPhotoPath),
+                                        contentDescription = "Lihat dan perbesar foto kontainer ${index + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(3.dp)
+                                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                                            .padding(2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ZoomIn,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             OutlinedTextField(
@@ -748,6 +804,13 @@ fun ConfirmTransactionScreen(
 
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    zoomPhoto?.let { req ->
+        PhotoZoomDialog(
+            photo = req,
+            onDismiss = { zoomPhoto = null }
+        )
     }
 }
 

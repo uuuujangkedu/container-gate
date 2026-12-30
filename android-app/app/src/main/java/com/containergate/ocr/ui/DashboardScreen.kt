@@ -137,6 +137,7 @@ fun DashboardScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(DashboardFilter.ALL) }
     var showShiftDialog by remember { mutableStateOf(false) }
+    var zoomPhoto by remember { mutableStateOf<ZoomPhotoRequest?>(null) }
 
     val filteredTransactions = remember(transactions, searchQuery, selectedFilter) {
         val q = searchQuery.trim().lowercase()
@@ -447,6 +448,7 @@ fun DashboardScreen(
                 items(filteredTransactions, key = { it.transaction.id }) { item ->
                     TransactionCard(
                         txWithContainers = item,
+                        onPhotoClick = { req -> zoomPhoto = req },
                         onWhatsAppClick = { whatsAppShareHelper.shareTransaction(item) },
                         onEditClick = { onEditTransaction(item.transaction.id) }
                     )
@@ -465,6 +467,13 @@ fun DashboardScreen(
                     showShiftDialog = false
                 }
             }
+        )
+    }
+
+    zoomPhoto?.let { req ->
+        PhotoZoomDialog(
+            photo = req,
+            onDismiss = { zoomPhoto = null }
         )
     }
 }
@@ -608,6 +617,7 @@ private fun StatPill(label: String, value: String, valueColor: Color) {
 @Composable
 private fun TransactionCard(
     txWithContainers: TransactionWithContainers,
+    onPhotoClick: (ZoomPhotoRequest) -> Unit,
     onWhatsAppClick: () -> Unit,
     onEditClick: () -> Unit
 ) {
@@ -729,21 +739,33 @@ private fun TransactionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val photoPaths = buildList {
-                        if (tx.truckPhotoPath.isNotBlank()) add(tx.truckPhotoPath)
-                        items.forEach { if (it.containerPhotoPath.isNotBlank()) add(it.containerPhotoPath) }
+                    val photoRequests = buildList {
+                        if (tx.truckPhotoPath.isNotBlank()) {
+                            add(ZoomPhotoRequest("Foto Truk (${tx.licensePlate})", tx.truckPhotoPath))
+                        }
+                        items.forEach { c ->
+                            if (c.containerPhotoPath.isNotBlank()) {
+                                add(
+                                    ZoomPhotoRequest(
+                                        "Kontainer ${c.sequenceOrder} (${c.containerNumber})",
+                                        c.containerPhotoPath
+                                    )
+                                )
+                            }
+                        }
                     }
-                    photoPaths.take(3).forEach { path ->
-                        val file = File(path)
+                    photoRequests.take(3).forEach { req ->
+                        val file = File(req.filePath)
                         if (file.exists()) {
                             AsyncImage(
                                 model = file,
-                                contentDescription = "Foto bukti transaksi",
+                                contentDescription = "Perbesar ${req.title}",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(GateColors.PaperBg)
+                                    .clickable { onPhotoClick(req) }
                             )
                         }
                     }
