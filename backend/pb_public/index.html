@@ -227,6 +227,13 @@
               <div id="userRoleDisplay" class="text-[11px] text-slate-300 uppercase">planner</div>
             </div>
             <button
+              id="accountSettingsBtn"
+              type="button"
+              class="min-h-[38px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-slate-100 transition-colors"
+            >
+              Akun
+            </button>
+            <button
               id="logoutBtn"
               type="button"
               class="min-h-[38px] px-3 py-1.5 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-slate-100 transition-colors"
@@ -234,6 +241,14 @@
               Keluar
             </button>
           </div>
+
+          <button
+            id="accountSettingsBtnMobile"
+            type="button"
+            class="sm:hidden min-h-[40px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-slate-100"
+          >
+            Akun
+          </button>
 
           <button
             id="logoutBtnMobile"
@@ -454,6 +469,61 @@
         height="900"
         class="max-w-full max-h-full object-contain rounded transition-transform duration-150 origin-center select-none"
       />
+    </div>
+  </div>
+
+  <!-- ACCOUNT SETTINGS MODAL (UBAH EMAIL & KATA SANDI) -->
+  <div
+    id="accountModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="accountModalTitle"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+  >
+    <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden">
+      <div class="px-5 py-4 bg-harbor-900 text-white border-b-2 border-cargo-600 flex items-center justify-between">
+        <h2 id="accountModalTitle" class="text-base font-bold">Ubah Email &amp; Kata Sandi</h2>
+        <button id="accountCloseBtn" type="button" class="text-xs font-semibold text-slate-200 hover:text-white px-2 py-1">Tutup</button>
+      </div>
+      <form id="accountForm" class="p-5 space-y-3.5" novalidate>
+        <div id="accountFeedback" role="alert" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-medium"></div>
+
+        <div>
+          <label for="accName" class="block text-xs font-semibold text-slate-700 mb-1">Nama</label>
+          <input id="accName" type="text" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </div>
+
+        <div>
+          <label for="accEmail" class="block text-xs font-semibold text-slate-700 mb-1">Email Akun</label>
+          <input id="accEmail" type="email" required class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </div>
+
+        <div>
+          <label for="accCurrentPass" class="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi Saat Ini (wajib)</label>
+          <div class="relative">
+            <input id="accCurrentPass" type="password" required autocomplete="current-password" class="w-full min-h-[42px] rounded-lg border border-slate-300 pl-3 pr-16 py-2 text-sm text-slate-900" />
+            <button type="button" data-toggle-pass="accCurrentPass" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900">Lihat</button>
+          </div>
+        </div>
+
+        <div>
+          <label for="accNewPass" class="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi Baru (opsional, min. 8 karakter)</label>
+          <div class="relative">
+            <input id="accNewPass" type="password" autocomplete="new-password" class="w-full min-h-[42px] rounded-lg border border-slate-300 pl-3 pr-16 py-2 text-sm text-slate-900" />
+            <button type="button" data-toggle-pass="accNewPass" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900">Lihat</button>
+          </div>
+        </div>
+
+        <div>
+          <label for="accConfirmPass" class="block text-xs font-semibold text-slate-700 mb-1">Konfirmasi Kata Sandi Baru</label>
+          <input id="accConfirmPass" type="password" autocomplete="new-password" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </div>
+
+        <div class="pt-1 flex items-center justify-end gap-2">
+          <button id="accountCancelBtn" type="button" class="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Batal</button>
+          <button id="accountSubmitBtn" type="submit" class="min-h-[40px] px-4 py-2 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-semibold text-white disabled:opacity-60">Simpan Perubahan</button>
+        </div>
+      </form>
     </div>
   </div>
 

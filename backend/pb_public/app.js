@@ -41,6 +41,8 @@
     exportCsvBtn: document.getElementById('exportCsvBtn'),
     userNameDisplay: document.getElementById('userNameDisplay'),
     userRoleDisplay: document.getElementById('userRoleDisplay'),
+    accountSettingsBtn: document.getElementById('accountSettingsBtn'),
+    accountSettingsBtnMobile: document.getElementById('accountSettingsBtnMobile'),
     logoutBtn: document.getElementById('logoutBtn'),
     logoutBtnMobile: document.getElementById('logoutBtnMobile'),
 
@@ -88,6 +90,18 @@
     deleteModalDesc: document.getElementById('deleteModalDesc'),
     deleteCancelBtn: document.getElementById('deleteCancelBtn'),
     deleteConfirmBtn: document.getElementById('deleteConfirmBtn'),
+
+    accountModal: document.getElementById('accountModal'),
+    accountForm: document.getElementById('accountForm'),
+    accountFeedback: document.getElementById('accountFeedback'),
+    accName: document.getElementById('accName'),
+    accEmail: document.getElementById('accEmail'),
+    accCurrentPass: document.getElementById('accCurrentPass'),
+    accNewPass: document.getElementById('accNewPass'),
+    accConfirmPass: document.getElementById('accConfirmPass'),
+    accountCloseBtn: document.getElementById('accountCloseBtn'),
+    accountCancelBtn: document.getElementById('accountCancelBtn'),
+    accountSubmitBtn: document.getElementById('accountSubmitBtn'),
 
     toastBanner: document.getElementById('toastBanner'),
   };
@@ -748,6 +762,32 @@
     document.body.style.overflow = '';
   }
 
+  function openAccountModal() {
+    const rec = pb.authStore.record;
+    if (!rec) return;
+    el.accName.value = rec.name || '';
+    el.accEmail.value = rec.email || '';
+    el.accCurrentPass.value = '';
+    el.accNewPass.value = '';
+    el.accConfirmPass.value = '';
+    el.accountFeedback.classList.add('hidden');
+    el.accountModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    el.accEmail.focus();
+  }
+
+  function closeAccountModal() {
+    el.accountModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  function showAccountFeedback(ok, message) {
+    el.accountFeedback.textContent = message;
+    el.accountFeedback.className = ok
+      ? 'rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 px-3.5 py-2.5 text-xs font-medium'
+      : 'rounded-lg border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-xs font-medium';
+  }
+
   async function confirmDeleteTransaction() {
     const txId = state.pendingDeleteTxId;
     if (!txId) return;
@@ -939,6 +979,73 @@
 
   el.logoutBtn.addEventListener('click', handleLogout);
   el.logoutBtnMobile.addEventListener('click', handleLogout);
+  if (el.accountSettingsBtn) el.accountSettingsBtn.addEventListener('click', openAccountModal);
+  if (el.accountSettingsBtnMobile) el.accountSettingsBtnMobile.addEventListener('click', openAccountModal);
+  if (el.accountCloseBtn) el.accountCloseBtn.addEventListener('click', closeAccountModal);
+  if (el.accountCancelBtn) el.accountCancelBtn.addEventListener('click', closeAccountModal);
+  if (el.accountModal) {
+    el.accountModal.addEventListener('click', (e) => {
+      if (e.target === el.accountModal) closeAccountModal();
+      const toggleBtn = e.target.closest('[data-toggle-pass]');
+      if (toggleBtn) {
+        const input = document.getElementById(toggleBtn.getAttribute('data-toggle-pass'));
+        if (input) {
+          const showing = input.type === 'text';
+          input.type = showing ? 'password' : 'text';
+          toggleBtn.textContent = showing ? 'Lihat' : 'Tutup';
+        }
+      }
+    });
+  }
+  if (el.accountForm) {
+    el.accountForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const currentPassword = el.accCurrentPass.value;
+      const newEmail = el.accEmail.value.trim();
+      const newPassword = el.accNewPass.value;
+      const confirmPass = el.accConfirmPass.value;
+      const newName = el.accName.value.trim();
+
+      if (!currentPassword) {
+        showAccountFeedback(false, 'Kata sandi saat ini wajib diisi.');
+        return;
+      }
+      if (newPassword && newPassword.length < 8) {
+        showAccountFeedback(false, 'Kata sandi baru minimal 8 karakter.');
+        return;
+      }
+      if (newPassword && newPassword !== confirmPass) {
+        showAccountFeedback(false, 'Konfirmasi kata sandi baru tidak cocok.');
+        return;
+      }
+
+      el.accountSubmitBtn.disabled = true;
+      el.accountSubmitBtn.textContent = 'Menyimpan...';
+      try {
+        const resp = await fetch(`${window.location.origin}/api/account/update-credentials`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: pb.authStore.token,
+          },
+          body: JSON.stringify({ currentPassword, newEmail, newPassword, newName }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.message || `Gagal memperbarui akun (HTTP ${resp.status})`);
+        }
+        pb.authStore.save(data.token, data.record);
+        el.userNameDisplay.textContent = data.record?.name || data.record?.email || 'Planner';
+        closeAccountModal();
+        showToast('Email / kata sandi berhasil diperbarui.');
+      } catch (err) {
+        showAccountFeedback(false, err?.message || 'Gagal memperbarui akun.');
+      } finally {
+        el.accountSubmitBtn.disabled = false;
+        el.accountSubmitBtn.textContent = 'Simpan Perubahan';
+      }
+    });
+  }
 
   el.soundToggleBtn.addEventListener('click', () => {
     state.soundEnabled = !state.soundEnabled;
@@ -1038,6 +1145,7 @@
     if (e.key === 'Escape') {
       if (!el.lightboxModal.classList.contains('hidden')) closeLightbox();
       if (!el.deleteModal.classList.contains('hidden')) closeDeleteModal();
+      if (el.accountModal && !el.accountModal.classList.contains('hidden')) closeAccountModal();
     }
   });
 

@@ -70,6 +70,49 @@ class SyncApiService {
         }
     }
 
+    suspend fun updateAccountCredentials(
+        serverUrl: String,
+        authToken: String,
+        currentPassword: String,
+        newEmail: String,
+        newPassword: String,
+        newName: String
+    ): Result<LoginResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = serverUrl.trim().trimEnd('/')
+            val payload = JSONObject()
+                .put("currentPassword", currentPassword)
+                .put("newEmail", newEmail.trim())
+                .put("newPassword", newPassword)
+                .put("newName", newName.trim())
+                .toString()
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/account/update-credentials")
+                .header("Authorization", authToken)
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val msg = parsePocketBaseError(bodyStr, "Gagal memperbarui akun (HTTP ${response.code})")
+                    throw IllegalStateException(msg)
+                }
+                val json = JSONObject(bodyStr)
+                val token = json.getString("token")
+                val record = json.getJSONObject("record")
+                val updatedEmail = record.optString("email", newEmail.trim())
+                LoginResult(
+                    token = token,
+                    email = updatedEmail,
+                    name = record.optString("name", newName.trim()).ifBlank { updatedEmail.substringBefore("@") },
+                    role = record.optString("role", "officer").ifBlank { "officer" }
+                )
+            }
+        }
+    }
+
     suspend fun upsertGateTransaction(
         serverUrl: String,
         authToken: String,

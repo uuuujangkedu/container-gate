@@ -201,6 +201,36 @@ class GateRepository(
         return result
     }
 
+    suspend fun updateAccountCredentials(
+        currentPassword: String,
+        newEmail: String,
+        newPassword: String,
+        newName: String
+    ): Result<LoginResult> {
+        val session = sessionPreferences.getCurrent()
+        if (!session.isAuthenticated || session.normalizedServerUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Harus masuk ke server terlebih dahulu."))
+        }
+        val result = syncApiService.updateAccountCredentials(
+            serverUrl = session.normalizedServerUrl,
+            authToken = session.authToken,
+            currentPassword = currentPassword,
+            newEmail = newEmail,
+            newPassword = newPassword,
+            newName = newName
+        )
+        result.onSuccess { updated ->
+            sessionPreferences.saveLoginSession(
+                serverUrl = session.normalizedServerUrl,
+                authToken = updated.token,
+                userEmail = updated.email,
+                officerName = updated.name,
+                userRole = updated.role
+            )
+        }
+        return result
+    }
+
     fun enableOfflineMode(officerName: String, serverUrl: String) {
         sessionPreferences.enableOfflineMode(officerName, serverUrl)
     }

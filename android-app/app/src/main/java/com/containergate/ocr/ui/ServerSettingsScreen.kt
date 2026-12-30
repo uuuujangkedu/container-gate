@@ -93,6 +93,17 @@ fun ServerSettingsScreen(
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var downloadedApkFile by remember { mutableStateOf<File?>(null) }
 
+    var showAccountEditor by remember { mutableStateOf(false) }
+    var editName by remember(session.officerName) { mutableStateOf(session.officerName) }
+    var editEmail by remember(session.userEmail) { mutableStateOf(session.userEmail) }
+    var currentPasswordInput by remember { mutableStateOf("") }
+    var newPasswordInput by remember { mutableStateOf("") }
+    var confirmNewPasswordInput by remember { mutableStateOf("") }
+    var showCurrentPassword by remember { mutableStateOf(false) }
+    var showNewPassword by remember { mutableStateOf(false) }
+    var isSavingAccount by remember { mutableStateOf(false) }
+    var accountFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
     val scope = rememberCoroutineScope()
 
     Scaffold(
@@ -167,19 +178,192 @@ fun ServerSettingsScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
+                                    showAccountEditor = !showAccountEditor
+                                    accountFeedback = null
+                                },
+                                border = BorderStroke(1.dp, GateColors.HarborNavy),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = GateColors.HarborNavy)
+                            ) {
+                                Text(if (showAccountEditor) "Tutup Ubah Akun" else "Ubah Email / Sandi")
+                            }
+                            OutlinedButton(
+                                onClick = {
                                     repository.logout()
                                 },
                                 border = BorderStroke(1.dp, GateColors.DangerText),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = GateColors.DangerText)
                             ) {
-                                Text("Keluar Akun")
+                                Text("Keluar")
                             }
-                            if (canNavigateBack) {
-                                Button(
-                                    onClick = onBack,
-                                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy)
-                                ) {
-                                    Text("Ke Dashboard")
+                        }
+                    }
+                }
+
+                if (showAccountEditor) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                        border = BorderStroke(1.dp, GateColors.BorderSlate),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Ubah Email & Kata Sandi",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GateColors.InkPrimary
+                            )
+                            Text(
+                                text = "Masukkan kata sandi saat ini untuk mengonfirmasi perubahan email, nama, atau kata sandi baru.",
+                                fontSize = 12.sp,
+                                color = GateColors.InkSecondary
+                            )
+
+                            accountFeedback?.let { (ok, msg) ->
+                                Text(
+                                    text = msg,
+                                    fontSize = 13.sp,
+                                    color = if (ok) GateColors.EmeraldText else GateColors.DangerText,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            if (ok) GateColors.EmeraldBg else GateColors.DangerBg,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(10.dp)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = editName,
+                                onValueChange = { editName = it },
+                                label = { Text("Nama Petugas") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = editEmail,
+                                onValueChange = { editEmail = it },
+                                label = { Text("Email Akun") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = currentPasswordInput,
+                                onValueChange = { currentPasswordInput = it },
+                                label = { Text("Kata Sandi Saat Ini (wajib)") },
+                                singleLine = true,
+                                visualTransformation = if (showCurrentPassword) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { showCurrentPassword = !showCurrentPassword }) {
+                                        Icon(
+                                            imageVector = if (showCurrentPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showCurrentPassword) "Sembunyikan kata sandi" else "Tampilkan kata sandi"
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = newPasswordInput,
+                                onValueChange = { newPasswordInput = it },
+                                label = { Text("Kata Sandi Baru (opsional, min. 8 karakter)") },
+                                singleLine = true,
+                                visualTransformation = if (showNewPassword) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { showNewPassword = !showNewPassword }) {
+                                        Icon(
+                                            imageVector = if (showNewPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showNewPassword) "Sembunyikan kata sandi baru" else "Tampilkan kata sandi baru"
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (newPasswordInput.isNotEmpty()) {
+                                OutlinedTextField(
+                                    value = confirmNewPasswordInput,
+                                    onValueChange = { confirmNewPasswordInput = it },
+                                    label = { Text("Konfirmasi Kata Sandi Baru") },
+                                    singleLine = true,
+                                    visualTransformation = if (showNewPassword) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (currentPasswordInput.isBlank()) {
+                                        accountFeedback = false to "Kata sandi saat ini wajib diisi."
+                                        return@Button
+                                    }
+                                    if (newPasswordInput.isNotEmpty() && newPasswordInput.length < 8) {
+                                        accountFeedback = false to "Kata sandi baru minimal 8 karakter."
+                                        return@Button
+                                    }
+                                    if (newPasswordInput.isNotEmpty() && newPasswordInput != confirmNewPasswordInput) {
+                                        accountFeedback = false to "Konfirmasi kata sandi baru tidak cocok."
+                                        return@Button
+                                    }
+                                    accountFeedback = null
+                                    isSavingAccount = true
+                                    scope.launch {
+                                        val res = repository.updateAccountCredentials(
+                                            currentPassword = currentPasswordInput,
+                                            newEmail = editEmail,
+                                            newPassword = newPasswordInput,
+                                            newName = editName
+                                        )
+                                        isSavingAccount = false
+                                        res.onSuccess {
+                                            currentPasswordInput = ""
+                                            newPasswordInput = ""
+                                            confirmNewPasswordInput = ""
+                                            accountFeedback = true to "Email / kata sandi berhasil diperbarui."
+                                        }.onFailure { err ->
+                                            accountFeedback = false to (err.message ?: "Gagal memperbarui akun.")
+                                        }
+                                    }
+                                },
+                                enabled = !isSavingAccount,
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                if (isSavingAccount) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text("Simpan Perubahan Akun", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
