@@ -1,6 +1,7 @@
 package com.containergate.ocr.ocr
 
 import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.ContainerType
 
 data class OcrTextLine(
     val text: String,
@@ -20,6 +21,7 @@ data class ContainerOcrResult(
     val containerNumber: String = "",
     val isoCode: String? = null,
     val sizeFeet: String = ContainerSize.FT_40,
+    val containerType: String = ContainerType.DRY,
     val isIsoValid: Boolean = false,
     val rawText: String = ""
 )

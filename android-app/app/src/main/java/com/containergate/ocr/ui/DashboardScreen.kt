@@ -137,6 +137,7 @@ fun DashboardScreen(
             tx.licensePlate.lowercase().contains(q) ||
                 item.containers.any {
                     it.containerNumber.lowercase().contains(q) ||
+                        it.containerType.lowercase().contains(q) ||
                         (it.isoCode?.lowercase()?.contains(q) == true)
                 }
         }
@@ -592,7 +593,7 @@ private fun TransactionCard(
 
                     val meta = buildString {
                         if (!c.isoCode.isNullOrBlank()) append("${c.isoCode} ")
-                        append("${c.sizeFeet} | ${c.loadStatus}")
+                        append("${c.sizeFeet} ${c.containerType} | ${c.loadStatus}")
                     }
                     Text(
                         text = meta,

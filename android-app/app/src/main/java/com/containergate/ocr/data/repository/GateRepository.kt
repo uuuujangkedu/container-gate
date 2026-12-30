@@ -2,6 +2,7 @@ package com.containergate.ocr.data.repository
 
 import android.content.Context
 import com.containergate.ocr.data.local.ContainerItemEntity
+import com.containergate.ocr.data.local.ContainerType
 import com.containergate.ocr.data.local.GateDao
 import com.containergate.ocr.data.local.GateTransactionEntity
 import com.containergate.ocr.data.local.SessionPreferences
@@ -26,6 +27,7 @@ data class ContainerDraft(
     val containerNumber: String = "",
     val isoCode: String = "",
     val sizeFeet: String = "40'",
+    val containerType: String = ContainerType.DRY,
     val loadStatus: String = "FL",
     val isIsoValid: Boolean = false,
     val containerPhotoPath: String = "",
@@ -123,6 +125,7 @@ class GateRepository(
                 containerNumber = draft.containerNumber.trim().uppercase(),
                 isoCode = draft.isoCode.trim().uppercase().ifBlank { null },
                 sizeFeet = draft.sizeFeet,
+                containerType = draft.containerType.trim().uppercase().ifBlank { ContainerType.DRY },
                 loadStatus = draft.loadStatus,
                 isIsoValid = draft.isIsoValid,
                 containerPhotoPath = draft.containerPhotoPath,

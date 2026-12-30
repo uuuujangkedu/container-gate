@@ -1,11 +1,12 @@
 package com.containergate.ocr.ocr
 
 import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.ContainerType
 import kotlin.math.abs
 
 object ContainerIsoParser {
 
-    private val ISO_SIZE_TYPE_REGEX = Regex("""\b([24L][25][GTRUP][0-9])\b""")
+    private val ISO_SIZE_TYPE_REGEX = Regex("""\b([24L][25][GTRUPVB][0-9])\b""")
     private val STANDARD_CONTAINER_REGEX = Regex("""[A-Z0-9]{4}\s*[A-Z0-9]{6,7}""")
     private val ALPHANUM_ONLY = Regex("""[^A-Z0-9]""")
 
@@ -25,6 +26,7 @@ object ContainerIsoParser {
 
         val isoCode = detectIsoSizeTypeCode(mergedRows)
         val sizeFeet = inferSizeFromIsoCode(isoCode)
+        val containerType = inferTypeFromIsoCode(isoCode)
 
         val candidates = linkedSetOf<String>()
 
@@ -69,6 +71,7 @@ object ContainerIsoParser {
             containerNumber = bestNumber,
             isoCode = isoCode,
             sizeFeet = sizeFeet,
+            containerType = containerType,
             isIsoValid = bestValid,
             rawText = rawText
         )
@@ -131,6 +134,29 @@ object ContainerIsoParser {
             '2' -> ContainerSize.FT_20
             '4', 'L' -> ContainerSize.FT_40
             else -> ContainerSize.FT_40
+        }
+    }
+
+    /**
+     * Infers container type label from an ISO 6346 size/type code:
+     * - 22G1 / 42G1 -> DRY (General Purpose / Dry)
+     * - 45G1 / 25G1 / L5G1 -> HC (High Cube)
+     * - 22R1 / 45R1 -> RFR (Reefer / Thermal)
+     * - 22U1 / 42U1 -> OT (Open Top)
+     * - 22P1 / 42P3 -> FR (Flat Rack / Platform)
+     * - 22T1 / 22T6 -> TNK (ISO Tank)
+     */
+    fun inferTypeFromIsoCode(isoCode: String?): String {
+        val code = isoCode?.trim()?.uppercase().orEmpty()
+        if (code.length < 3) return ContainerType.DRY
+        val heightChar = code[1]
+        val groupChar = code[2]
+        return when (groupChar) {
+            'R' -> ContainerType.RFR
+            'T' -> ContainerType.TNK
+            'U' -> ContainerType.OT
+            'P' -> ContainerType.FR
+            else -> if (heightChar == '5') ContainerType.HC else ContainerType.DRY
         }
     }
 

@@ -24,10 +24,10 @@ class WhatsAppShareHelper(
         sb.appendLine("Nopol: *${tx.licensePlate}*")
 
         txWithContainers.sortedContainers.forEachIndexed { idx, item ->
-            val isoPart = item.isoCode?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+            val isoPart = item.isoCode?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
             val checkMark = if (item.isIsoValid) "Valid" else "Cek Manual"
             sb.appendLine(
-                "Kontainer ${idx + 1}: *${item.containerNumber}* ($checkMark) | ${item.sizeFeet}$isoPart | ${item.loadStatus}"
+                "Kontainer ${idx + 1}: *${item.containerNumber}* ($checkMark) | ${item.sizeFeet} ${item.containerType}$isoPart | ${item.loadStatus}"
             )
         }
         sb.append("Petugas: ${tx.officerName}")

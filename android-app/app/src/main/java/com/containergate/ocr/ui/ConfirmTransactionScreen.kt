@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.ContainerType
 import com.containergate.ocr.data.local.DirectionType
 import com.containergate.ocr.data.local.LoadStatus
 import com.containergate.ocr.data.local.TransactionWithContainers
@@ -75,7 +79,7 @@ data class ConfirmTransactionInput(
     val captureBundle: CaptureBundleResult? = null
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ConfirmTransactionScreen(
     input: ConfirmTransactionInput,
@@ -117,6 +121,7 @@ fun ConfirmTransactionScreen(
                             containerNumber = c.containerNumber,
                             isoCode = c.isoCode.orEmpty(),
                             sizeFeet = c.sizeFeet,
+                            containerType = c.containerType,
                             loadStatus = c.loadStatus,
                             isIsoValid = c.isIsoValid,
                             containerPhotoPath = c.containerPhotoPath,
@@ -130,6 +135,7 @@ fun ConfirmTransactionScreen(
                         containerNumber = capture.container1Ocr.containerNumber,
                         isoCode = capture.container1Ocr.isoCode.orEmpty(),
                         sizeFeet = capture.container1Ocr.sizeFeet,
+                        containerType = capture.container1Ocr.containerType,
                         loadStatus = LoadStatus.FL,
                         isIsoValid = capture.container1Ocr.isIsoValid,
                         containerPhotoPath = capture.container1PhotoPath
@@ -142,6 +148,7 @@ fun ConfirmTransactionScreen(
                             containerNumber = c2?.containerNumber.orEmpty(),
                             isoCode = c2?.isoCode.orEmpty(),
                             sizeFeet = c2?.sizeFeet ?: ContainerSize.FT_20,
+                            containerType = c2?.containerType ?: ContainerType.DRY,
                             loadStatus = LoadStatus.FL,
                             isIsoValid = c2?.isIsoValid ?: false,
                             containerPhotoPath = capture.container2PhotoPath.orEmpty()
@@ -502,9 +509,15 @@ fun ConfirmTransactionScreen(
                                     } else {
                                         draft.sizeFeet
                                     }
+                                    val inferredType = if (upper.length >= 3) {
+                                        ContainerIsoParser.inferTypeFromIsoCode(upper)
+                                    } else {
+                                        draft.containerType
+                                    }
                                     containerDrafts[index] = draft.copy(
                                         isoCode = upper,
-                                        sizeFeet = inferredSize
+                                        sizeFeet = inferredSize,
+                                        containerType = inferredType
                                     )
                                 },
                                 label = { Text("Kode ISO") },
@@ -527,6 +540,34 @@ fun ConfirmTransactionScreen(
                                 onSelect = { containerDrafts[index] = draft.copy(loadStatus = it) },
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Tipe Kontainer (otomatis dari Kode ISO)",
+                                fontSize = 11.sp,
+                                color = GateColors.InkSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                ContainerType.ALL.forEach { typeOption ->
+                                    FilterChip(
+                                        selected = draft.containerType == typeOption,
+                                        onClick = {
+                                            containerDrafts[index] = draft.copy(containerType = typeOption)
+                                        },
+                                        label = {
+                                            Text(
+                                                text = typeOption,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

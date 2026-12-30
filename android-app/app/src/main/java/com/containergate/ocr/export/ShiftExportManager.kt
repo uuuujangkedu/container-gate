@@ -24,7 +24,7 @@ class ShiftExportManager(private val context: Context) {
 
         val sb = StringBuilder()
         sb.appendLine(
-            "Tanggal,Shift,Jam,Arah,Nopol,Urutan_Kontainer,No_Kontainer,Kode_ISO,Valid_ISO,Ukuran,Muatan,Petugas,Status_Sync,Waktu_Capture"
+            "Tanggal,Shift,Jam,Arah,Nopol,Urutan_Kontainer,No_Kontainer,Kode_ISO,Valid_ISO,Ukuran,Tipe_Kontainer,Muatan,Petugas,Status_Sync,Waktu_Capture"
         )
 
         for (txWithItems in transactions) {
@@ -41,6 +41,7 @@ class ShiftExportManager(private val context: Context) {
                         displayTime,
                         tx.direction,
                         tx.licensePlate,
+                        "",
                         "",
                         "",
                         "",
@@ -66,6 +67,7 @@ class ShiftExportManager(private val context: Context) {
                             item.isoCode.orEmpty(),
                             if (item.isIsoValid) "VALID" else "CEK_MANUAL",
                             item.sizeFeet,
+                            item.containerType,
                             item.loadStatus,
                             tx.officerName,
                             tx.syncStatus,

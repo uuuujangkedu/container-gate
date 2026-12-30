@@ -202,7 +202,7 @@
           tx.officer_name,
           tx.display_time,
           tx.shift_date,
-          ...items.flatMap((c) => [c.container_number, c.iso_code]),
+          ...items.flatMap((c) => [c.container_number, c.iso_code, resolveContainerType(c)]),
         ]
           .filter(Boolean)
           .join(' ')
@@ -269,10 +269,33 @@
     return photos;
   }
 
+  function resolveContainerType(item) {
+    const saved = String(item?.container_type || '').trim().toUpperCase();
+    if (saved) return saved;
+    const code = String(item?.iso_code || '').trim().toUpperCase();
+    if (code.length < 3) return 'DRY';
+    const heightChar = code[1];
+    const groupChar = code[2];
+    if (groupChar === 'R') return 'RFR';
+    if (groupChar === 'T') return 'TNK';
+    if (groupChar === 'U') return 'OT';
+    if (groupChar === 'P') return 'FR';
+    if (heightChar === '5') return 'HC';
+    return 'DRY';
+  }
+
   function renderContainerMarkup(item) {
     const isoValidBadge = item.is_iso_valid
       ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200" title="Digit cek ISO 6346 valid">ISO Valid</span>'
       : '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300" title="Perlu verifikasi manual">Cek ISO</span>';
+
+    const containerType = resolveContainerType(item);
+    const typeClass =
+      containerType === 'RFR'
+        ? 'bg-sky-50 text-sky-800 border border-sky-200'
+        : containerType === 'HC'
+          ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+          : 'bg-slate-100 text-slate-700 border border-slate-200';
 
     const isoMeta = item.iso_code
       ? `${escapeHtml(item.iso_code)} (${escapeHtml(item.size_feet)})`
@@ -295,6 +318,7 @@
         >Salin</button>
         ${isoValidBadge}
         <span class="font-mono text-xs text-slate-600">${isoMeta}</span>
+        <span class="px-1.5 py-0.5 rounded text-[11px] font-bold ${typeClass}">${escapeHtml(containerType)}</span>
         <span class="px-1.5 py-0.5 rounded text-[11px] font-bold ${loadClass}">${escapeHtml(item.load_status)}</span>
       </div>
     `;
@@ -684,6 +708,7 @@
       'Kode_ISO',
       'Valid_ISO',
       'Ukuran',
+      'Tipe_Kontainer',
       'Muatan',
       'Petugas',
       'Status_Input',
@@ -702,6 +727,7 @@
             tx.display_time,
             tx.direction,
             tx.license_plate,
+            '',
             '',
             '',
             '',
@@ -729,6 +755,7 @@
               item.iso_code || '',
               item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
               item.size_feet,
+              resolveContainerType(item),
               item.load_status,
               tx.officer_name,
               tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',

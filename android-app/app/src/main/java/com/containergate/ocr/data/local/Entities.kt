@@ -22,6 +22,17 @@ object ContainerSize {
     const val FT_40 = "40'"
 }
 
+object ContainerType {
+    const val DRY = "DRY"
+    const val HC = "HC"
+    const val RFR = "RFR"
+    const val OT = "OT"
+    const val FR = "FR"
+    const val TNK = "TNK"
+
+    val ALL = listOf(DRY, HC, RFR, OT, FR, TNK)
+}
+
 object LoadStatus {
     const val FL = "FL"
     const val MT = "MT"
@@ -101,6 +112,7 @@ data class ContainerItemEntity(
     val containerNumber: String,
     val isoCode: String?,
     val sizeFeet: String,
+    val containerType: String = ContainerType.DRY,
     val loadStatus: String,
     val isIsoValid: Boolean,
     val containerPhotoPath: String,

@@ -1,6 +1,7 @@
 package com.containergate.ocr.ocr
 
 import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.ContainerType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,6 +22,7 @@ class ContainerIsoParserTest {
         assertTrue(result.isIsoValid)
         assertEquals("45G1", result.isoCode)
         assertEquals(ContainerSize.FT_40, result.sizeFeet)
+        assertEquals(ContainerType.HC, result.containerType)
     }
 
     @Test
@@ -35,6 +37,22 @@ class ContainerIsoParserTest {
         assertTrue(result.isIsoValid)
         assertEquals("22G1", result.isoCode)
         assertEquals(ContainerSize.FT_20, result.sizeFeet)
+        assertEquals(ContainerType.DRY, result.containerType)
+    }
+
+    @Test
+    fun `maps specialized ISO codes to RFR OT FR and TNK types`() {
+        assertEquals(ContainerType.RFR, ContainerIsoParser.inferTypeFromIsoCode("45R1"))
+        assertEquals(ContainerSize.FT_40, ContainerIsoParser.inferSizeFromIsoCode("45R1"))
+
+        assertEquals(ContainerType.RFR, ContainerIsoParser.inferTypeFromIsoCode("22R1"))
+        assertEquals(ContainerSize.FT_20, ContainerIsoParser.inferSizeFromIsoCode("22R1"))
+
+        assertEquals(ContainerType.OT, ContainerIsoParser.inferTypeFromIsoCode("42U1"))
+        assertEquals(ContainerType.FR, ContainerIsoParser.inferTypeFromIsoCode("22P1"))
+        assertEquals(ContainerType.TNK, ContainerIsoParser.inferTypeFromIsoCode("22T6"))
+        assertEquals(ContainerType.DRY, ContainerIsoParser.inferTypeFromIsoCode("42G1"))
+        assertEquals(ContainerType.HC, ContainerIsoParser.inferTypeFromIsoCode("L5G1"))
     }
 
     @Test

@@ -144,6 +144,7 @@ class SyncApiService {
             .addFormDataPart("container_number", item.containerNumber)
             .addFormDataPart("iso_code", item.isoCode.orEmpty())
             .addFormDataPart("size_feet", item.sizeFeet)
+            .addFormDataPart("container_type", item.containerType)
             .addFormDataPart("load_status", item.loadStatus)
             .addFormDataPart("is_iso_valid", item.isIsoValid.toString())
 
