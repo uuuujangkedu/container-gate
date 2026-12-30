@@ -20,6 +20,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +86,7 @@ import com.containergate.ocr.ocr.LicensePlateOcrResult
 import com.containergate.ocr.ocr.OcrProcessor
 import com.containergate.ocr.ui.theme.GateColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -146,6 +150,7 @@ fun CameraCaptureScreen(
     var isTorchOn by remember { mutableStateOf(false) }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var isCapturing by remember { mutableStateOf(false) }
+    var showShutterFlash by remember { mutableStateOf(false) }
     var isProcessingOcr by remember { mutableStateOf(false) }
 
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
@@ -295,10 +300,15 @@ fun CameraCaptureScreen(
                 Toast.makeText(context, "Gagal membaca foto dari galeri.", Toast.LENGTH_SHORT).show()
                 return@launch
             }
+            val combinedFiles = if (autoFiles.size >= 3) {
+                importedFiles.take(3)
+            } else {
+                (autoFiles + importedFiles).take(3)
+            }
             val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
             val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
             val classified = ocrProcessor.classifyAndScanPhotos(
-                photos = importedFiles,
+                photos = combinedFiles,
                 knownPlates = knownPlates,
                 learnedPrefixes = learnedPrefixes
             )
@@ -499,6 +509,14 @@ fun CameraCaptureScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
+            if (showShutterFlash) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.White.copy(alpha = 0.45f))
+                )
+            }
+
             // Top overlay bar with flexible slot selector (Truk / Kont. 1 / Kont. 2)
             Column(
                 modifier = Modifier
@@ -546,7 +564,7 @@ fun CameraCaptureScreen(
                         }
                         Text(
                             text = if (activeSlot == CaptureSlot.AUTO) {
-                                "Auto AI (${autoFiles.size}/3) - Jepret / Pilih Galeri"
+                                "Auto AI (${autoFiles.size}/3) • Jepret Langsung"
                             } else {
                                 activeSlot.fullLabel
                             },
@@ -587,17 +605,42 @@ fun CameraCaptureScreen(
                 )
             }
 
-            // Bottom camera controls (1x/2x/3x zoom pills + Galeri + shutter + Lanjut)
+            // Bottom camera controls (thumbnail strip for Auto AI + 1x/2x/3x zoom pills + Galeri + shutter + AI OCR)
+            val isAutoFull = activeSlot == CaptureSlot.AUTO && autoFiles.size >= 3
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.68f))
+                    .background(Color.Black.copy(alpha = 0.72f))
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (activeSlot == CaptureSlot.AUTO) {
+                    if (autoFiles.isNotEmpty()) {
+                        AutoPhotoThumbnailStrip(
+                            files = autoFiles,
+                            onPreview = { file -> previewFile = file },
+                            onDelete = { file ->
+                                autoFiles = autoFiles.filterNot { it.absolutePath == file.absolutePath }
+                                photoStorage.deletePhotoIfExists(file.absolutePath)
+                            }
+                        )
+                    }
+                    Text(
+                        text = when {
+                            autoFiles.isEmpty() -> "Jepret langsung 2-3 foto tanpa jeda, lalu ketuk AI OCR"
+                            autoFiles.size < 3 -> "${autoFiles.size}/3 foto tersimpan. Jepret lagi atau ketuk AI OCR"
+                            else -> "3/3 foto siap. Ketuk AI OCR atau hapus foto untuk ulangi"
+                        },
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(1f to "1x", 2f to "2x", 3f to "3x").forEach { (ratio, label) ->
                         val active = kotlin.math.abs(zoomRatio - ratio) < 0.25f
@@ -613,7 +656,7 @@ fun CameraCaptureScreen(
                                 containerColor = if (active) GateColors.CargoOrange else Color.White.copy(alpha = 0.2f),
                                 contentColor = Color.White
                             ),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.height(34.dp)
                         ) {
                             Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
@@ -652,15 +695,20 @@ fun CameraCaptureScreen(
                         modifier = Modifier
                             .size(76.dp)
                             .clip(CircleShape)
-                            .border(4.dp, Color.White, CircleShape)
+                            .border(
+                                width = 4.dp,
+                                color = if (isAutoFull) Color.White.copy(alpha = 0.45f) else Color.White,
+                                shape = CircleShape
+                            )
                             .padding(6.dp)
                     ) {
                         Button(
                             onClick = {
                                 val capture = imageCapture ?: return@Button
-                                if (isCapturing) return@Button
+                                if (isCapturing || isAutoFull) return@Button
                                 isCapturing = true
-                                val targetFile = photoStorage.createTempCaptureFile(activeSlot.filePrefix)
+                                val currentSlot = activeSlot
+                                val targetFile = photoStorage.createTempCaptureFile(currentSlot.filePrefix)
                                 val outputOpts = ImageCapture.OutputFileOptions.Builder(targetFile).build()
                                 capture.takePicture(
                                     outputOpts,
@@ -672,7 +720,14 @@ fun CameraCaptureScreen(
                                                     photoStorage.compressAndNormalizeInPlace(targetFile)
                                                 }
                                                 isCapturing = false
-                                                previewFile = targetFile
+                                                if (currentSlot == CaptureSlot.AUTO) {
+                                                    assignFileToSlot(CaptureSlot.AUTO, targetFile)
+                                                    showShutterFlash = true
+                                                    delay(110)
+                                                    showShutterFlash = false
+                                                } else {
+                                                    previewFile = targetFile
+                                                }
                                             }
                                         }
 
@@ -687,20 +742,58 @@ fun CameraCaptureScreen(
                                     }
                                 )
                             },
-                            enabled = !isCapturing,
+                            enabled = !isCapturing && !isAutoFull,
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                disabledContainerColor = Color.White.copy(alpha = 0.45f)
+                            ),
                             modifier = Modifier.fillMaxSize()
-                        ) {}
+                        ) {
+                            when {
+                                isCapturing -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = GateColors.HarborNavy
+                                    )
+                                }
+                                isAutoFull -> {
+                                    Text(
+                                        text = "3/3",
+                                        color = GateColors.HarborNavy,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Box(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.CenterEnd
                     ) {
-                        if (capturedCount > 0) {
+                        if (activeSlot == CaptureSlot.AUTO && autoFiles.isNotEmpty()) {
                             Button(
                                 onClick = { finishAndRunOcr(includeActivePreview = false) },
+                                enabled = !isCapturing,
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(
+                                    text = "AI OCR (${autoFiles.size})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else if (capturedCount > 0) {
+                            Button(
+                                onClick = { finishAndRunOcr(includeActivePreview = false) },
+                                enabled = !isCapturing,
                                 colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -717,8 +810,9 @@ fun CameraCaptureScreen(
                 }
             }
         } else {
-            // WhatsApp-style Photo Preview / Retake Screen (supports any capture order)
+            // Photo Preview / Retake Screen (supports inspecting Auto AI shots or manual slot confirmation)
             val activePreview = previewFile!!
+            val autoPreviewIndex = autoFiles.indexOfFirst { it.absolutePath == activePreview.absolutePath }
             val willHaveTruck = truckFile != null || activeSlot == CaptureSlot.TRUCK
             val willHaveC1 = container1File != null || activeSlot == CaptureSlot.CONTAINER_1
             val willHaveC2 = container2File != null || activeSlot == CaptureSlot.CONTAINER_2
@@ -742,7 +836,11 @@ fun CameraCaptureScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Pratinjau - ${activeSlot.fullLabel}",
+                    text = if (activeSlot == CaptureSlot.AUTO && autoPreviewIndex >= 0) {
+                        "Foto ${autoPreviewIndex + 1} dari ${autoFiles.size} (Auto AI)"
+                    } else {
+                        "Pratinjau - ${activeSlot.fullLabel}"
+                    },
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -772,50 +870,68 @@ fun CameraCaptureScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        val wasSaved = getFileForSlot(activeSlot)?.absolutePath == activePreview.absolutePath
-                        if (wasSaved) assignFileToSlot(activeSlot, null)
-                        photoStorage.deletePhotoIfExists(activePreview.absolutePath)
-                        previewFile = null
-                    },
-                    border = BorderStroke(1.dp, Color.White),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                ) {
-                    Text("Ulangi", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-
-                // Auto AI mode: allow snapping up to 3 photos in any order without picking Truck vs Container
                 if (activeSlot == CaptureSlot.AUTO) {
-                    val totalAutoAfterCommit = (autoFiles.size + 1).coerceAtMost(3)
-                    if (totalAutoAfterCommit < 3) {
-                        OutlinedButton(
-                            onClick = { commitPreviewToActiveSlot() },
-                            border = BorderStroke(1.dp, Color(0xFFFDBA74)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDBA74)),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .height(50.dp)
-                        ) {
-                            Text("+ Foto ${totalAutoAfterCommit + 1}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
+                    val totalAutoCount = if (autoPreviewIndex >= 0) autoFiles.size else (autoFiles.size + 1).coerceAtMost(3)
+                    OutlinedButton(
+                        onClick = {
+                            autoFiles = autoFiles.filterNot { it.absolutePath == activePreview.absolutePath }
+                            photoStorage.deletePhotoIfExists(activePreview.absolutePath)
+                            previewFile = null
+                        },
+                        border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFCA5A5)),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                    ) {
+                        Text("Hapus", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (autoPreviewIndex < 0) {
+                                commitPreviewToActiveSlot()
+                            } else {
+                                previewFile = null
+                            }
+                        },
+                        border = BorderStroke(1.dp, Color.White),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(50.dp)
+                    ) {
+                        Text("Kamera", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Button(
                         onClick = { finishAndRunOcr(includeActivePreview = true) },
                         colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
                         contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
-                            .weight(1.35f)
+                            .weight(1.3f)
                             .height(50.dp)
                     ) {
-                        Text("AI OCR ($totalAutoAfterCommit)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("AI OCR ($totalAutoCount)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 } else {
+                    OutlinedButton(
+                        onClick = {
+                            val wasSaved = getFileForSlot(activeSlot)?.absolutePath == activePreview.absolutePath
+                            if (wasSaved) assignFileToSlot(activeSlot, null)
+                            photoStorage.deletePhotoIfExists(activePreview.absolutePath)
+                            previewFile = null
+                        },
+                        border = BorderStroke(1.dp, Color.White),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                    ) {
+                        Text("Ulangi", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+
                     // Offer optional + Kont. 2 whenever Kont. 1 is already captured/previewed and Kont. 2 is still empty
                     if (willHaveC1 && !willHaveC2) {
                         OutlinedButton(
@@ -903,6 +1019,78 @@ fun CameraCaptureScreen(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoPhotoThumbnailStrip(
+    files: List<File>,
+    onPreview: (File) -> Unit,
+    onDelete: (File) -> Unit
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        files.forEachIndexed { index, file ->
+            Box(
+                modifier = Modifier.size(72.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .align(Alignment.BottomStart)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                        .clickable { onPreview(file) }
+                ) {
+                    AsyncImage(
+                        model = file,
+                        contentDescription = "Lihat foto ${index + 1}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(3.dp)
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .align(Alignment.TopEnd)
+                        .clickable { onDelete(file) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(GateColors.DangerText)
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Hapus foto ${index + 1}",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
