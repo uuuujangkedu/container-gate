@@ -75,6 +75,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.containergate.ocr.data.local.DirectionType
 import com.containergate.ocr.data.repository.GateRepository
 import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.ocr.ContainerOcrResult
@@ -105,6 +106,7 @@ private enum class CaptureSlot(val shortLabel: String, val fullLabel: String, va
 
 @Composable
 fun CameraCaptureScreen(
+    initialDirection: String = DirectionType.IN,
     repository: GateRepository,
     photoStorage: PrivatePhotoStorage,
     ocrProcessor: OcrProcessor,
@@ -277,10 +279,50 @@ fun CameraCaptureScreen(
         }
     }
 
+    val multiGalleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(3)
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        isProcessingOcr = true
+        scope.launch {
+            val importedFiles = withContext(Dispatchers.IO) {
+                uris.take(3).mapIndexedNotNull { idx, uri ->
+                    photoStorage.importFromUri(uri, "auto_${idx + 1}")
+                }
+            }
+            if (importedFiles.isEmpty()) {
+                isProcessingOcr = false
+                Toast.makeText(context, "Gagal membaca foto dari galeri.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
+            val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
+            val classified = ocrProcessor.classifyAndScanPhotos(
+                photos = importedFiles,
+                knownPlates = knownPlates,
+                learnedPrefixes = learnedPrefixes
+            )
+            isProcessingOcr = false
+            onCaptureComplete(
+                CaptureBundleResult(
+                    truckPhotoPath = classified.truckPhotoPath,
+                    container1PhotoPath = classified.container1PhotoPath,
+                    container2PhotoPath = classified.container2PhotoPath,
+                    plateOcr = classified.plateOcr,
+                    container1Ocr = classified.container1Ocr,
+                    container2Ocr = classified.container2Ocr
+                )
+            )
+        }
+    }
+
     fun openGalleryPicker() {
-        galleryPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        if (activeSlot == CaptureSlot.AUTO) {
+            multiGalleryPickerLauncher.launch(request)
+        } else {
+            galleryPickerLauncher.launch(request)
+        }
     }
 
     if (!hasCameraPermission && previewFile == null) {
@@ -333,7 +375,13 @@ fun CameraCaptureScreen(
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Pilih ${activeSlot.shortLabel} dari Galeri")
+                    Text(
+                        if (activeSlot == CaptureSlot.AUTO) {
+                            "Pilih 1-3 Foto dari Galeri (Auto AI)"
+                        } else {
+                            "Pilih ${activeSlot.shortLabel} dari Galeri"
+                        }
+                    )
                 }
                 if (capturedCount > 0) {
                     Button(
@@ -475,18 +523,40 @@ fun CameraCaptureScreen(
                         )
                     }
 
-                    Text(
-                        text = if (activeSlot == CaptureSlot.AUTO) {
-                            "Auto AI (${autoFiles.size}/3 foto) - Jepret bebas"
-                        } else {
-                            activeSlot.fullLabel
-                        },
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val isInDir = initialDirection == DirectionType.IN
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (isInDir) GateColors.EmeraldText else GateColors.CobaltText,
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = initialDirection,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Text(
+                            text = if (activeSlot == CaptureSlot.AUTO) {
+                                "Auto AI (${autoFiles.size}/3) - Jepret / Pilih Galeri"
+                            } else {
+                                activeSlot.fullLabel
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     IconButton(
                         onClick = {

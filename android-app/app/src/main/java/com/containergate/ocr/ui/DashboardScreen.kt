@@ -108,7 +108,7 @@ fun DashboardScreen(
     whatsAppShareHelper: WhatsAppShareHelper,
     shiftExportManager: ShiftExportManager,
     appUpdateManager: AppUpdateManager,
-    onStartScan: () -> Unit,
+    onStartScan: (String) -> Unit,
     onEditTransaction: (Long) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -236,24 +236,47 @@ fun DashboardScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onStartScan,
-                containerColor = GateColors.CargoOrange,
-                contentColor = Color.White,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.AddAPhoto,
-                        contentDescription = null
-                    )
-                },
-                text = {
-                    Text(
-                        text = "SCAN",
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                }
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = { onStartScan(DirectionType.IN) },
+                    containerColor = GateColors.EmeraldText,
+                    contentColor = Color.White,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.AddAPhoto,
+                            contentDescription = null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "SCAN IN",
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        )
+                    }
+                )
+                ExtendedFloatingActionButton(
+                    onClick = { onStartScan(DirectionType.OUT) },
+                    containerColor = GateColors.CobaltText,
+                    contentColor = Color.White,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.AddAPhoto,
+                            contentDescription = null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "SCAN OUT",
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        )
+                    }
+                )
+            }
         }
     ) { padding ->
         LazyColumn(

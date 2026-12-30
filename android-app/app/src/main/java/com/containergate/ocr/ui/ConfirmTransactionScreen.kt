@@ -99,7 +99,8 @@ private sealed interface GalleryTarget {
 
 data class ConfirmTransactionInput(
     val existingTx: TransactionWithContainers? = null,
-    val captureBundle: CaptureBundleResult? = null
+    val captureBundle: CaptureBundleResult? = null,
+    val initialDirection: String = DirectionType.IN
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -120,7 +121,7 @@ fun ConfirmTransactionScreen(
     val capture = input.captureBundle
 
     var direction by remember {
-        mutableStateOf(existing?.transaction?.direction ?: DirectionType.IN)
+        mutableStateOf(existing?.transaction?.direction ?: input.initialDirection)
     }
     var displayTimeMillis by remember {
         mutableLongStateOf(existing?.transaction?.displayTimeMillis ?: System.currentTimeMillis())

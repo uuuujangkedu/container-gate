@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 private sealed interface AppScreen {
     data object Settings : AppScreen
     data object Dashboard : AppScreen
-    data object Camera : AppScreen
+    data class Camera(val initialDirection: String) : AppScreen
     data class Confirm(val input: ConfirmTransactionInput) : AppScreen
 }
 
@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
-                BackHandler(enabled = currentScreen != AppScreen.Camera) {
+                BackHandler(enabled = currentScreen !is AppScreen.Camera) {
                     when (currentScreen) {
                         is AppScreen.Confirm -> {
                             currentScreen = AppScreen.Dashboard
@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        AppScreen.Camera -> Unit
+                        is AppScreen.Camera -> Unit
                     }
                 }
 
@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                             whatsAppShareHelper = container.whatsAppShareHelper,
                             shiftExportManager = container.shiftExportManager,
                             appUpdateManager = container.appUpdateManager,
-                            onStartScan = { currentScreen = AppScreen.Camera },
+                            onStartScan = { dir -> currentScreen = AppScreen.Camera(dir) },
                             onEditTransaction = { txId ->
                                 scope.launch {
                                     val existing = container.repository.getTransaction(txId)
@@ -128,15 +128,19 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    AppScreen.Camera -> {
+                    is AppScreen.Camera -> {
                         CameraCaptureScreen(
+                            initialDirection = screen.initialDirection,
                             repository = container.repository,
                             photoStorage = container.photoStorage,
                             ocrProcessor = container.ocrProcessor,
                             onCancel = { currentScreen = AppScreen.Dashboard },
                             onCaptureComplete = { bundle ->
                                 currentScreen = AppScreen.Confirm(
-                                    ConfirmTransactionInput(captureBundle = bundle)
+                                    ConfirmTransactionInput(
+                                        captureBundle = bundle,
+                                        initialDirection = screen.initialDirection
+                                    )
                                 )
                             }
                         )
