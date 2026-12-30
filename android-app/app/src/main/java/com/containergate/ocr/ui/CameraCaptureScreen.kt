@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -48,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -90,10 +94,10 @@ data class CaptureBundleResult(
     val container2Ocr: ContainerOcrResult?
 )
 
-private enum class CaptureStep {
-    TRUCK,
-    CONTAINER_1,
-    CONTAINER_2
+private enum class CaptureSlot(val shortLabel: String, val fullLabel: String, val filePrefix: String) {
+    TRUCK("Truk", "Foto Truk & Nopol", "truck"),
+    CONTAINER_1("Kont. 1", "Foto Kontainer 1", "ctr1"),
+    CONTAINER_2("Kont. 2", "Foto Kontainer 2 (Combo)", "ctr2")
 }
 
 @Composable
@@ -126,7 +130,7 @@ fun CameraCaptureScreen(
         }
     }
 
-    var currentStep by remember { mutableStateOf(CaptureStep.TRUCK) }
+    var activeSlot by remember { mutableStateOf(CaptureSlot.TRUCK) }
     var truckFile by remember { mutableStateOf<File?>(null) }
     var container1File by remember { mutableStateOf<File?>(null) }
     var container2File by remember { mutableStateOf<File?>(null) }
@@ -140,39 +144,33 @@ fun CameraCaptureScreen(
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
 
-    val galleryPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        isCapturing = true
-        val prefix = when (currentStep) {
-            CaptureStep.TRUCK -> "truck"
-            CaptureStep.CONTAINER_1 -> "ctr1"
-            CaptureStep.CONTAINER_2 -> "ctr2"
-        }
-        scope.launch {
-            val imported = withContext(Dispatchers.IO) {
-                photoStorage.importFromUri(uri, prefix)
-            }
-            isCapturing = false
-            if (imported != null) {
-                previewFile = imported
-            } else {
-                Toast.makeText(context, "Gagal membaca foto dari galeri.", Toast.LENGTH_SHORT).show()
-            }
+    fun getFileForSlot(slot: CaptureSlot): File? = when (slot) {
+        CaptureSlot.TRUCK -> truckFile
+        CaptureSlot.CONTAINER_1 -> container1File
+        CaptureSlot.CONTAINER_2 -> container2File
+    }
+
+    fun assignFileToSlot(slot: CaptureSlot, file: File?) {
+        when (slot) {
+            CaptureSlot.TRUCK -> truckFile = file
+            CaptureSlot.CONTAINER_1 -> container1File = file
+            CaptureSlot.CONTAINER_2 -> container2File = file
         }
     }
 
-    fun openGalleryPicker() {
-        galleryPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+    fun commitPreviewToActiveSlot() {
+        val currentPreview = previewFile ?: return
+        assignFileToSlot(activeSlot, currentPreview)
+        previewFile = null
     }
 
-    fun finishAndRunOcr() {
-        val tFile = truckFile
-        val c1File = container1File
-        val c2File = container2File
+    val capturedCount = listOfNotNull(truckFile, container1File, container2File).size
+
+    fun finishAndRunOcr(includeActivePreview: Boolean = false) {
+        val tFile = if (includeActivePreview && activeSlot == CaptureSlot.TRUCK) previewFile else truckFile
+        val c1File = if (includeActivePreview && activeSlot == CaptureSlot.CONTAINER_1) previewFile else container1File
+        val c2File = if (includeActivePreview && activeSlot == CaptureSlot.CONTAINER_2) previewFile else container2File
+
         isProcessingOcr = true
         scope.launch {
             val plateRes = if (tFile != null && tFile.exists()) {
@@ -204,6 +202,31 @@ fun CameraCaptureScreen(
         }
     }
 
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isCapturing = true
+        val prefix = activeSlot.filePrefix
+        scope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                photoStorage.importFromUri(uri, prefix)
+            }
+            isCapturing = false
+            if (imported != null) {
+                previewFile = imported
+            } else {
+                Toast.makeText(context, "Gagal membaca foto dari galeri.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun openGalleryPicker() {
+        galleryPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
     if (!hasCameraPermission && previewFile == null) {
         Box(
             modifier = Modifier
@@ -224,10 +247,22 @@ fun CameraCaptureScreen(
                     fontSize = 18.sp
                 )
                 Text(
-                    text = "ContainerGate OCR membutuhkan akses kamera untuk memotret nopol truk dan kode kontainer, atau Anda bisa memilih foto dari galeri.",
+                    text = "ContainerGate OCR membutuhkan akses kamera untuk memotret truk dan kontainer, atau pilih slot di bawah untuk mengambil foto dari galeri.",
                     color = Color.White.copy(alpha = 0.85f),
                     fontSize = 14.sp
                 )
+
+                SlotSelectorRow(
+                    activeSlot = activeSlot,
+                    hasTruck = truckFile != null,
+                    hasContainer1 = container1File != null,
+                    hasContainer2 = container2File != null,
+                    onSelectSlot = { slot ->
+                        activeSlot = slot
+                        getFileForSlot(slot)?.let { previewFile = it }
+                    }
+                )
+
                 Button(
                     onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                     colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
@@ -241,15 +276,23 @@ fun CameraCaptureScreen(
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Pilih Foto dari Galeri")
+                    Text("Pilih ${activeSlot.shortLabel} dari Galeri")
+                }
+                if (capturedCount > 0) {
+                    Button(
+                        onClick = { finishAndRunOcr(includeActivePreview = false) },
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText)
+                    ) {
+                        Text("Lanjut & OCR ($capturedCount foto)")
+                    }
                 }
                 OutlinedButton(
                     onClick = {
                         onCaptureComplete(
                             CaptureBundleResult(
-                                truckPhotoPath = "",
-                                container1PhotoPath = "",
-                                container2PhotoPath = null,
+                                truckPhotoPath = truckFile?.absolutePath.orEmpty(),
+                                container1PhotoPath = container1File?.absolutePath.orEmpty(),
+                                container2PhotoPath = container2File?.absolutePath,
                                 plateOcr = LicensePlateOcrResult(),
                                 container1Ocr = ContainerOcrResult(),
                                 container2Ocr = null
@@ -273,12 +316,6 @@ fun CameraCaptureScreen(
         return
     }
 
-    val stepTitle = when (currentStep) {
-        CaptureStep.TRUCK -> "Langkah 1/2: Foto Truk & Nopol"
-        CaptureStep.CONTAINER_1 -> "Langkah 2/2: Foto Kontainer 1"
-        CaptureStep.CONTAINER_2 -> "Foto Kontainer 2 (Truk Combo)"
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -292,7 +329,7 @@ fun CameraCaptureScreen(
                 }
             }
 
-            DisposableEffect(lifecycleOwner, currentStep) {
+            DisposableEffect(lifecycleOwner) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val executor = ContextCompat.getMainExecutor(context)
                 val listener = Runnable {
@@ -357,53 +394,73 @@ fun CameraCaptureScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Top overlay bar
-            Row(
+            // Top overlay bar with flexible slot selector (Truk / Kont. 1 / Kont. 2)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.6f))
+                    .background(Color.Black.copy(alpha = 0.64f))
                     .statusBarsPadding()
                     .displayCutoutPadding()
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = onCancel) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Batal scan",
-                        tint = Color.White
-                    )
-                }
-
-                Text(
-                    text = stepTitle,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-
-                IconButton(
-                    onClick = {
-                        isTorchOn = !isTorchOn
-                        boundCamera?.cameraControl?.enableTorch(isTorchOn)
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = if (isTorchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                        contentDescription = if (isTorchOn) "Matikan lampu flash" else "Nyalakan lampu flash",
-                        tint = if (isTorchOn) Color(0xFFFCD34D) else Color.White
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Batal scan",
+                            tint = Color.White
+                        )
+                    }
+
+                    Text(
+                        text = activeSlot.fullLabel,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+
+                    IconButton(
+                        onClick = {
+                            isTorchOn = !isTorchOn
+                            boundCamera?.cameraControl?.enableTorch(isTorchOn)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (isTorchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                            contentDescription = if (isTorchOn) "Matikan lampu flash" else "Nyalakan lampu flash",
+                            tint = if (isTorchOn) Color(0xFFFCD34D) else Color.White
+                        )
+                    }
                 }
+
+                SlotSelectorRow(
+                    activeSlot = activeSlot,
+                    hasTruck = truckFile != null,
+                    hasContainer1 = container1File != null,
+                    hasContainer2 = container2File != null,
+                    onSelectSlot = { slot ->
+                        activeSlot = slot
+                        getFileForSlot(slot)?.let { existing ->
+                            if (existing.exists()) previewFile = existing
+                        }
+                    }
+                )
             }
 
-            // Bottom camera controls (1x/2x/3x zoom pills + shutter)
+            // Bottom camera controls (1x/2x/3x zoom pills + Galeri + shutter + Lanjut)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.68f))
                     .navigationBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -446,6 +503,7 @@ fun CameraCaptureScreen(
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.height(48.dp)
                         ) {
                             Icon(
@@ -453,8 +511,8 @@ fun CameraCaptureScreen(
                                 contentDescription = "Pilih foto dari galeri",
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Galeri", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Galeri", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -470,12 +528,7 @@ fun CameraCaptureScreen(
                                 val capture = imageCapture ?: return@Button
                                 if (isCapturing) return@Button
                                 isCapturing = true
-                                val prefix = when (currentStep) {
-                                    CaptureStep.TRUCK -> "truck"
-                                    CaptureStep.CONTAINER_1 -> "ctr1"
-                                    CaptureStep.CONTAINER_2 -> "ctr2"
-                                }
-                                val targetFile = photoStorage.createTempCaptureFile(prefix)
+                                val targetFile = photoStorage.createTempCaptureFile(activeSlot.filePrefix)
                                 val outputOpts = ImageCapture.OutputFileOptions.Builder(targetFile).build()
                                 capture.takePicture(
                                     outputOpts,
@@ -509,117 +562,163 @@ fun CameraCaptureScreen(
                         ) {}
                     }
 
-                    Spacer(modifier = Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        if (capturedCount > 0) {
+                            Button(
+                                onClick = { finishAndRunOcr(includeActivePreview = false) },
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(
+                                    text = "Lanjut ($capturedCount)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else {
-            // WhatsApp-style Photo Preview / Retake Screen
+            // WhatsApp-style Photo Preview / Retake Screen (supports any capture order)
             val activePreview = previewFile!!
+            val willHaveTruck = truckFile != null || activeSlot == CaptureSlot.TRUCK
+            val willHaveC1 = container1File != null || activeSlot == CaptureSlot.CONTAINER_1
+            val willHaveC2 = container2File != null || activeSlot == CaptureSlot.CONTAINER_2
+
             AsyncImage(
                 model = activePreview,
-                contentDescription = "Pratinjau foto hasil tangkapan",
+                contentDescription = "Pratinjau foto ${activeSlot.fullLabel}",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.68f))
+                    .background(Color.Black.copy(alpha = 0.7f))
                     .statusBarsPadding()
                     .displayCutoutPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Pratinjau - $stepTitle",
+                    text = "Pratinjau - ${activeSlot.fullLabel}",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+
+                TextButton(
+                    onClick = { finishAndRunOcr(includeActivePreview = true) }
+                ) {
+                    Text(
+                        text = "Langsung OCR",
+                        color = Color(0xFFFDBA74),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.8f))
+                    .background(Color.Black.copy(alpha = 0.82f))
                     .navigationBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
                     onClick = {
+                        val wasSaved = getFileForSlot(activeSlot)?.absolutePath == activePreview.absolutePath
+                        if (wasSaved) assignFileToSlot(activeSlot, null)
                         photoStorage.deletePhotoIfExists(activePreview.absolutePath)
                         previewFile = null
                     },
                     border = BorderStroke(1.dp, Color.White),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    Text("Ulangi", fontWeight = FontWeight.Bold)
+                    Text("Ulangi", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
 
-                when (currentStep) {
-                    CaptureStep.TRUCK -> {
+                // Offer optional + Kont. 2 whenever Kont. 1 is already captured/previewed and Kont. 2 is still empty
+                if (willHaveC1 && !willHaveC2) {
+                    OutlinedButton(
+                        onClick = {
+                            commitPreviewToActiveSlot()
+                            activeSlot = CaptureSlot.CONTAINER_2
+                        },
+                        border = BorderStroke(1.dp, Color(0xFFFDBA74)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDBA74)),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(50.dp)
+                    ) {
+                        Text("+ Kont. 2", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+
+                // Smart primary next action based on whichever core photo is still missing
+                when {
+                    !willHaveC1 -> {
                         Button(
                             onClick = {
-                                truckFile = activePreview
-                                previewFile = null
-                                currentStep = CaptureStep.CONTAINER_1
+                                commitPreviewToActiveSlot()
+                                activeSlot = CaptureSlot.CONTAINER_1
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
-                                .weight(1.4f)
+                                .weight(1.35f)
                                 .height(50.dp)
                         ) {
-                            Text("Foto Kontainer", fontWeight = FontWeight.Bold)
+                            Text("Foto Kontainer", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
-                    CaptureStep.CONTAINER_1 -> {
-                        OutlinedButton(
-                            onClick = {
-                                container1File = activePreview
-                                previewFile = null
-                                currentStep = CaptureStep.CONTAINER_2
-                            },
-                            border = BorderStroke(1.dp, Color(0xFFFDBA74)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDBA74)),
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .height(50.dp)
-                        ) {
-                            Text("+ Kontainer 2", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
+                    !willHaveTruck -> {
                         Button(
                             onClick = {
-                                container1File = activePreview
-                                finishAndRunOcr()
+                                commitPreviewToActiveSlot()
+                                activeSlot = CaptureSlot.TRUCK
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
-                                .weight(1.2f)
+                                .weight(1.35f)
                                 .height(50.dp)
                         ) {
-                            Text("Lanjut", fontWeight = FontWeight.Bold)
+                            Text("Foto Truk", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
-                    CaptureStep.CONTAINER_2 -> {
+                    else -> {
                         Button(
-                            onClick = {
-                                container2File = activePreview
-                                finishAndRunOcr()
-                            },
+                            onClick = { finishAndRunOcr(includeActivePreview = true) },
                             colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
-                                .weight(1.5f)
+                                .weight(1.35f)
                                 .height(50.dp)
                         ) {
-                            Text("Lanjut & OCR", fontWeight = FontWeight.Bold)
+                            Text("Lanjut & OCR", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -645,6 +744,61 @@ fun CameraCaptureScreen(
                         fontSize = 14.sp
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotSelectorRow(
+    activeSlot: CaptureSlot,
+    hasTruck: Boolean,
+    hasContainer1: Boolean,
+    hasContainer2: Boolean,
+    onSelectSlot: (CaptureSlot) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        CaptureSlot.entries.forEach { slot ->
+            val selected = activeSlot == slot
+            val captured = when (slot) {
+                CaptureSlot.TRUCK -> hasTruck
+                CaptureSlot.CONTAINER_1 -> hasContainer1
+                CaptureSlot.CONTAINER_2 -> hasContainer2
+            }
+            val bg = when {
+                selected -> GateColors.CargoOrange
+                captured -> GateColors.EmeraldText.copy(alpha = 0.85f)
+                else -> Color.White.copy(alpha = 0.16f)
+            }
+            Button(
+                onClick = { onSelectSlot(slot) },
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = bg,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+            ) {
+                if (captured) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = slot.shortLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
             }
         }
     }
