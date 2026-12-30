@@ -24,11 +24,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -205,6 +209,7 @@ fun CameraCaptureScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(GateColors.HarborNavy)
+                .safeDrawingPadding()
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -357,7 +362,9 @@ fun CameraCaptureScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -396,8 +403,9 @@ fun CameraCaptureScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .padding(vertical = 18.dp, horizontal = 16.dp),
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -518,8 +526,10 @@ fun CameraCaptureScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .padding(16.dp)
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Text(
                     text = "Pratinjau - $stepTitle",
@@ -533,8 +543,9 @@ fun CameraCaptureScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(16.dp),
+                    .background(Color.Black.copy(alpha = 0.8f))
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(

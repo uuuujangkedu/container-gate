@@ -144,6 +144,10 @@
       : 'w-2 h-2 rounded-full bg-amber-400';
   }
 
+  function compactCode(str) {
+    return String(str ?? '').toUpperCase().replace(/\s+/g, '');
+  }
+
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -200,10 +204,11 @@
         const items = state.containersByTx.get(tx.id) || [];
         const haystack = [
           tx.license_plate,
+          compactCode(tx.license_plate),
           tx.officer_name,
           tx.display_time,
           tx.shift_date,
-          ...items.flatMap((c) => [c.container_number, c.iso_code, resolveContainerType(c)]),
+          ...items.flatMap((c) => [c.container_number, compactCode(c.container_number), c.iso_code, resolveContainerType(c)]),
         ]
           .filter(Boolean)
           .join(' ')
@@ -307,14 +312,15 @@
         ? 'bg-slate-800 text-white'
         : 'bg-slate-100 text-slate-700 border border-slate-300';
 
+    const containerCode = compactCode(item.container_number);
     return `
       <div class="flex flex-wrap items-center gap-2 py-1">
         <span class="inline-flex items-center justify-center w-5 h-5 rounded bg-slate-100 text-[11px] font-bold text-slate-600 shrink-0">${escapeHtml(item.sequence_order)}</span>
-        <span class="font-mono font-bold text-slate-900 tracking-wide">${escapeHtml(item.container_number)}</span>
+        <span class="font-mono font-bold text-slate-900 tracking-wide">${escapeHtml(containerCode)}</span>
         <button
           type="button"
-          data-copy="${escapeHtml(item.container_number)}"
-          aria-label="Salin nomor kontainer ${escapeHtml(item.container_number)}"
+          data-copy="${escapeHtml(containerCode)}"
+          aria-label="Salin nomor kontainer ${escapeHtml(containerCode)}"
           class="min-h-[28px] px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition-colors"
         >Salin</button>
         ${isoValidBadge}
@@ -421,11 +427,11 @@
             </td>
             <td class="py-3.5 px-3 align-top whitespace-nowrap">
               <div class="flex items-center gap-2">
-                <span class="font-mono font-bold text-slate-900 text-[15px]">${escapeHtml(tx.license_plate)}</span>
+                <span class="font-mono font-bold text-slate-900 text-[15px]">${escapeHtml(compactCode(tx.license_plate))}</span>
                 <button
                   type="button"
-                  data-copy="${escapeHtml(tx.license_plate)}"
-                  aria-label="Salin nomor polisi ${escapeHtml(tx.license_plate)}"
+                  data-copy="${escapeHtml(compactCode(tx.license_plate))}"
+                  aria-label="Salin nomor polisi ${escapeHtml(compactCode(tx.license_plate))}"
                   class="min-h-[28px] px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition-colors"
                 >Salin</button>
               </div>
@@ -471,10 +477,10 @@
           <article class="${cardClasses}">
             <div class="flex items-start justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-mono font-bold text-base text-slate-900">${escapeHtml(tx.license_plate)}</span>
+                <span class="font-mono font-bold text-base text-slate-900">${escapeHtml(compactCode(tx.license_plate))}</span>
                 <button
                   type="button"
-                  data-copy="${escapeHtml(tx.license_plate)}"
+                  data-copy="${escapeHtml(compactCode(tx.license_plate))}"
                   class="min-h-[32px] px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                 >Salin</button>
                 ${dirBadge}
@@ -727,7 +733,7 @@
             tx.shift_type,
             tx.display_time,
             tx.direction,
-            tx.license_plate,
+            compactCode(tx.license_plate),
             '',
             '',
             '',
@@ -750,9 +756,9 @@
               tx.shift_type,
               tx.display_time,
               tx.direction,
-              tx.license_plate,
+              compactCode(tx.license_plate),
               item.sequence_order,
-              item.container_number,
+              compactCode(item.container_number),
               item.iso_code || '',
               item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
               item.size_feet,

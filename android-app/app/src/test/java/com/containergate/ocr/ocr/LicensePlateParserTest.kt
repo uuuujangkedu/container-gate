@@ -16,7 +16,7 @@ class LicensePlateParserTest {
         )
 
         val result = LicensePlateParser.parse(lines)
-        assertEquals("B 9216 UIZ", result.licensePlate)
+        assertEquals("B9216UIZ", result.licensePlate)
     }
 
     @Test
@@ -29,7 +29,7 @@ class LicensePlateParserTest {
         )
 
         val result = LicensePlateParser.parse(lines)
-        assertEquals("B 9216 UIZ", result.licensePlate)
+        assertEquals("B9216UIZ", result.licensePlate)
     }
 
     @Test
@@ -41,6 +41,6 @@ class LicensePlateParserTest {
         )
 
         val result = LicensePlateParser.parse(lines)
-        assertEquals("BK 8412 XY", result.licensePlate)
+        assertEquals("BK8412XY", result.licensePlate)
     }
 }

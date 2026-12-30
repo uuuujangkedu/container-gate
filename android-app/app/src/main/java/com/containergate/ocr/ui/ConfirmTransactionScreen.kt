@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +41,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -120,9 +125,9 @@ fun ConfirmTransactionScreen(
     }
     var licensePlate by remember {
         mutableStateOf(
-            existing?.transaction?.licensePlate
+            (existing?.transaction?.licensePlate
                 ?: capture?.plateOcr?.licensePlate
-                ?: ""
+                ?: "").uppercase().replace(Regex("\\s+"), "")
         )
     }
     var truckPhotoPath by remember {
@@ -272,7 +277,7 @@ fun ConfirmTransactionScreen(
         isSaving = true
         scope.launch {
             val validatedDrafts = containerDrafts.map { draft ->
-                val cleanNum = draft.containerNumber.trim().uppercase()
+                val cleanNum = draft.containerNumber.uppercase().replace(Regex("\\s+"), "")
                 draft.copy(
                     containerNumber = cleanNum,
                     isIsoValid = ContainerIsoParser.isValidIso6346(cleanNum)
@@ -283,7 +288,7 @@ fun ConfirmTransactionScreen(
                 existingClientTxId = existing?.transaction?.clientTxId,
                 existingRemoteId = existing?.transaction?.remoteRecordId,
                 existingCapturedAtMillis = existing?.transaction?.capturedAtMillis,
-                licensePlate = licensePlate,
+                licensePlate = licensePlate.uppercase().replace(Regex("\\s+"), ""),
                 direction = direction,
                 displayTimeMillis = displayTimeMillis,
                 truckPhotoPath = truckPhotoPath,
@@ -301,6 +306,7 @@ fun ConfirmTransactionScreen(
 
     Scaffold(
         containerColor = GateColors.PaperBg,
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 title = {
@@ -326,34 +332,42 @@ fun ConfirmTransactionScreen(
             )
         },
         bottomBar = {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(GateColors.CardSurface)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
-                OutlinedButton(
-                    onClick = { saveAndFinish(shareToWa = false) },
-                    enabled = !isSaving,
+                HorizontalDivider(color = GateColors.BorderSlate)
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(10.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Simpan Saja", fontWeight = FontWeight.Bold)
-                }
+                    OutlinedButton(
+                        onClick = { saveAndFinish(shareToWa = false) },
+                        enabled = !isSaving,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Simpan Saja", fontWeight = FontWeight.Bold)
+                    }
 
-                Button(
-                    onClick = { saveAndFinish(shareToWa = true) },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Simpan & Kirim WA", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = { saveAndFinish(shareToWa = true) },
+                        enabled = !isSaving,
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Simpan & Kirim WA", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -550,9 +564,9 @@ fun ConfirmTransactionScreen(
 
                         OutlinedTextField(
                             value = licensePlate,
-                            onValueChange = { licensePlate = it.uppercase() },
+                            onValueChange = { licensePlate = it.uppercase().replace(Regex("\\s+"), "") },
                             label = { Text("Nomor Polisi (Nopol)") },
-                            placeholder = { Text("B 9216 UIZ") },
+                            placeholder = { Text("B9216UIZ") },
                             singleLine = true,
                             textStyle = TextStyle(
                                 fontFamily = FontFamily.Monospace,
@@ -692,7 +706,7 @@ fun ConfirmTransactionScreen(
                             OutlinedTextField(
                                 value = draft.containerNumber,
                                 onValueChange = { raw ->
-                                    val upper = raw.uppercase().replace(" ", "")
+                                    val upper = raw.uppercase().replace(Regex("\\s+"), "")
                                     containerDrafts[index] = draft.copy(
                                         containerNumber = upper,
                                         isIsoValid = ContainerIsoParser.isValidIso6346(upper)

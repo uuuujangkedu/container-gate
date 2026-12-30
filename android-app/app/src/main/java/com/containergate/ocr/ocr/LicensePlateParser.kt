@@ -2,7 +2,7 @@ package com.containergate.ocr.ocr
 
 object LicensePlateParser {
 
-    private val TNKB_REGEX = Regex("""^([A-Z]{1,2})\s?(\d{1,4})\s?([A-Z]{1,3})$""")
+    private val TNKB_REGEX = Regex("""^([A-Z]{1,2})(\d{1,4})([A-Z]{1,3})$""")
     private val TAX_DATE_REGEX = Regex("""^\d{2}[.\-/]\d{2}$""")
     private val PURE_NUMBER_REGEX = Regex("""^\d{1,5}$""")
 
@@ -74,23 +74,25 @@ object LicensePlateParser {
         for (window in windows) {
             if (PURE_NUMBER_REGEX.matches(window.replace(" ", ""))) continue
             val parsed = tryNormalizeTnkb(window) ?: continue
-            val score = scorePlate(parsed)
+            val (region, number, suffix) = parsed
+            val compactFormatted = "$region$number$suffix"
+            val score = scorePlate(region, number, suffix)
             if (bestMatch == null || score > bestMatch.second) {
-                bestMatch = parsed to score
+                bestMatch = compactFormatted to score
             }
         }
         return bestMatch
     }
 
-    private fun tryNormalizeTnkb(window: String): String? {
+    private fun tryNormalizeTnkb(window: String): Triple<String, String, String>? {
         val tokens = window.trim().split(Regex("""\s+"""))
         if (tokens.size == 3) {
             val region = tokens[0].map { toLetter(it) }.joinToString("")
             val number = tokens[1].map { toDigit(it) }.joinToString("")
             val suffix = tokens[2].map { toLetter(it) }.joinToString("")
             if (region.length in 1..2 && number.length in 1..4 && suffix.length in 1..3) {
-                val formatted = "$region $number $suffix"
-                if (TNKB_REGEX.matches(formatted)) return formatted
+                val formatted = "$region$number$suffix"
+                if (TNKB_REGEX.matches(formatted)) return Triple(region, number, suffix)
             }
         }
 
@@ -121,18 +123,15 @@ object LicensePlateParser {
                 if (number.all { it in '0'..'9' } && suffix.all { it in 'A'..'Z' }) {
                     // Reject if suffix originally contained digits only unless plausible
                     if (sufRaw.all { it in '0'..'9' }) continue
-                    val formatted = "$region $number $suffix"
-                    if (TNKB_REGEX.matches(formatted)) return formatted
+                    val formatted = "$region$number$suffix"
+                    if (TNKB_REGEX.matches(formatted)) return Triple(region, number, suffix)
                 }
             }
         }
         return null
     }
 
-    private fun scorePlate(formatted: String): Int {
-        val parts = formatted.split(" ")
-        if (parts.size != 3) return 0
-        val (region, number, suffix) = parts
+    private fun scorePlate(region: String, number: String, suffix: String): Int {
         var score = 10
         if (region in VALID_REGION_CODES) score += 40
         if (number.length == 4) score += 20 else if (number.length == 3) score += 10
