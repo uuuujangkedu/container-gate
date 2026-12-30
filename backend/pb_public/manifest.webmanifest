@@ -1,0 +1,33 @@
+{
+  "name": "ContainerGate OCR - Papan Planner",
+  "short_name": "ContainerGate",
+  "description": "Papan monitoring gerbang kontainer real-time untuk Planner dengan zoom foto, salin 1-klik, dan export CSV.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F2942",
+  "theme_color": "#0F2942",
+  "lang": "id",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

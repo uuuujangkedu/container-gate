@@ -16,6 +16,7 @@
     },
     isSubscribed: false,
     reloadTimer: null,
+    deferredInstallPrompt: null,
   };
 
   // DOM References
@@ -31,6 +32,8 @@
 
     liveStatusDot: document.getElementById('liveStatusDot'),
     liveStatusText: document.getElementById('liveStatusText'),
+    installAppBtn: document.getElementById('installAppBtn'),
+    installAppLoginBtn: document.getElementById('installAppLoginBtn'),
     soundToggleBtn: document.getElementById('soundToggleBtn'),
     soundIcon: document.getElementById('soundIcon'),
     refreshBtn: document.getElementById('refreshBtn'),
@@ -946,6 +949,74 @@
       closeLightbox();
     }
   });
+
+  // PWA Install & Service Worker
+  function isStandaloneMode() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+
+  function isIosSafari() {
+    const ua = window.navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/.test(ua);
+    const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+    return isIos && isSafari;
+  }
+
+  function setInstallButtonsVisible(visible, label) {
+    [el.installAppBtn, el.installAppLoginBtn].forEach((btn) => {
+      if (!btn) return;
+      if (visible) {
+        btn.classList.remove('hidden');
+        if (label) btn.textContent = label;
+      } else {
+        btn.classList.add('hidden');
+      }
+    });
+  }
+
+  async function triggerPwaInstall() {
+    if (state.deferredInstallPrompt) {
+      const promptEvent = state.deferredInstallPrompt;
+      state.deferredInstallPrompt = null;
+      promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        setInstallButtonsVisible(false);
+        showToast('Aplikasi Planner sedang dipasang...');
+      }
+      return;
+    }
+    if (isIosSafari()) {
+      showToast('Di Safari: ketuk ikon Bagikan lalu pilih "Tambah ke Layar Utama".');
+    }
+  }
+
+  if (el.installAppBtn) el.installAppBtn.addEventListener('click', triggerPwaInstall);
+  if (el.installAppLoginBtn) el.installAppLoginBtn.addEventListener('click', triggerPwaInstall);
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    if (!isStandaloneMode()) {
+      setInstallButtonsVisible(true);
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.deferredInstallPrompt = null;
+    setInstallButtonsVisible(false);
+    showToast('ContainerGate Planner berhasil dipasang.');
+  });
+
+  if (!isStandaloneMode() && isIosSafari()) {
+    setInstallButtonsVisible(true, 'Tambah ke Layar Utama');
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
 
   // Boot
   el.filterDate.value = getTodayDateString();
