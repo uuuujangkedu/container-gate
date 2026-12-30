@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
@@ -140,6 +141,8 @@ fun DashboardScreen(
     var selectedFilter by remember { mutableStateOf(DashboardFilter.ALL) }
     var showShiftDialog by remember { mutableStateOf(false) }
     var zoomPhoto by remember { mutableStateOf<ZoomPhotoRequest?>(null) }
+    var pendingDeleteTx by remember { mutableStateOf<TransactionWithContainers?>(null) }
+    var isDeletingTx by remember { mutableStateOf(false) }
 
     val filteredTransactions = remember(transactions, searchQuery, selectedFilter) {
         val q = searchQuery.trim().lowercase()
@@ -453,7 +456,8 @@ fun DashboardScreen(
                         txWithContainers = item,
                         onPhotoClick = { req -> zoomPhoto = req },
                         onWhatsAppClick = { whatsAppShareHelper.shareTransaction(item) },
-                        onEditClick = { onEditTransaction(item.transaction.id) }
+                        onEditClick = { onEditTransaction(item.transaction.id) },
+                        onDeleteClick = { pendingDeleteTx = item }
                     )
                 }
             }
@@ -477,6 +481,54 @@ fun DashboardScreen(
         PhotoZoomDialog(
             photo = req,
             onDismiss = { zoomPhoto = null }
+        )
+    }
+
+    pendingDeleteTx?.let { target ->
+        val plate = target.transaction.licensePlate
+        val containersText = target.sortedContainers.joinToString(", ") { it.containerNumber }
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingTx) pendingDeleteTx = null },
+            title = { Text("Hapus Transaksi?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Transaksi $plate ($containersText) beserta fotonya akan dihapus dari perangkat ini dan dari server (jika sudah tersinkron & online).",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isDeletingTx = true
+                        scope.launch {
+                            val remoteOk = repository.deleteTransaction(target.transaction.id)
+                            isDeletingTx = false
+                            pendingDeleteTx = null
+                            Toast.makeText(
+                                context,
+                                if (remoteOk) {
+                                    "Transaksi $plate berhasil dihapus."
+                                } else {
+                                    "Dihapus di HP. Hapus di server gagal (offline), silakan hapus dari Web Board jika masih tampil."
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    enabled = !isDeletingTx,
+                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.DangerText)
+                ) {
+                    Text(if (isDeletingTx) "Menghapus..." else "Hapus", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteTx = null },
+                    enabled = !isDeletingTx
+                ) {
+                    Text("Batal")
+                }
+            }
         )
     }
 }
@@ -622,7 +674,8 @@ private fun TransactionCard(
     txWithContainers: TransactionWithContainers,
     onPhotoClick: (ZoomPhotoRequest) -> Unit,
     onWhatsAppClick: () -> Unit,
-    onEditClick: () -> Unit
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit
 ) {
     val tx = txWithContainers.transaction
     val items = txWithContainers.sortedContainers
@@ -774,7 +827,20 @@ private fun TransactionCard(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Hapus transaksi ${tx.licensePlate}",
+                            tint = GateColors.DangerText
+                        )
+                    }
                     OutlinedButton(
                         onClick = onEditClick,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),

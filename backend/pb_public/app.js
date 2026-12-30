@@ -17,6 +17,7 @@
     isSubscribed: false,
     reloadTimer: null,
     deferredInstallPrompt: null,
+    pendingDeleteTxId: null,
   };
 
   // DOM References
@@ -79,6 +80,11 @@
     zoomResetBtn: document.getElementById('zoomResetBtn'),
     zoomInBtn: document.getElementById('zoomInBtn'),
     lightboxStage: document.getElementById('lightboxStage'),
+
+    deleteModal: document.getElementById('deleteModal'),
+    deleteModalDesc: document.getElementById('deleteModalDesc'),
+    deleteCancelBtn: document.getElementById('deleteCancelBtn'),
+    deleteConfirmBtn: document.getElementById('deleteConfirmBtn'),
 
     toastBanner: document.getElementById('toastBanner'),
   };
@@ -449,8 +455,16 @@
             <td class="py-3.5 px-3 align-top">
               ${renderPhotosMarkup(tx, photos)}
             </td>
-            <td class="py-3.5 pl-3 pr-4 align-top">
+            <td class="py-3.5 px-3 align-top">
               <div class="text-sm font-medium text-slate-800">${escapeHtml(tx.officer_name)}</div>
+            </td>
+            <td class="py-3.5 pl-2 pr-4 align-top text-right whitespace-nowrap">
+              <button
+                type="button"
+                data-delete-tx="${escapeHtml(tx.id)}"
+                aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                class="min-h-[32px] px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 transition-colors"
+              >Hapus</button>
             </td>
           </tr>
         `;
@@ -504,7 +518,7 @@
 
             <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
               ${renderPhotosMarkup(tx, photos)}
-              <div class="flex items-center gap-3 ml-auto">
+              <div class="flex flex-wrap items-center gap-2 ml-auto">
                 <span class="text-xs text-slate-600">Petugas: <strong class="text-slate-800">${escapeHtml(tx.officer_name)}</strong></span>
                 <label for="${checkboxId}" class="inline-flex items-center gap-2 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white">
                   <input
@@ -516,6 +530,12 @@
                   />
                   <span class="text-xs font-semibold text-slate-800">Sudah Diinput</span>
                 </label>
+                <button
+                  type="button"
+                  data-delete-tx="${escapeHtml(tx.id)}"
+                  aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                  class="min-h-[40px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700"
+                >Hapus</button>
               </div>
             </div>
           </article>
@@ -690,6 +710,47 @@
   function closeLightbox() {
     el.lightboxModal.classList.add('hidden');
     document.body.style.overflow = '';
+  }
+
+  function openDeleteModal(txId) {
+    const tx = state.transactions.find((t) => t.id === txId);
+    if (!tx) return;
+    const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
+    const plate = compactCode(tx.license_plate);
+    const containers = items.map((c) => compactCode(c.container_number)).filter(Boolean).join(', ');
+    state.pendingDeleteTxId = txId;
+    el.deleteModalDesc.textContent = containers
+      ? `Anda akan menghapus transaksi ${plate} (${containers}) jam ${tx.display_time}.`
+      : `Anda akan menghapus transaksi ${plate} jam ${tx.display_time}.`;
+    el.deleteModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    el.deleteCancelBtn.focus();
+  }
+
+  function closeDeleteModal() {
+    state.pendingDeleteTxId = null;
+    el.deleteModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  async function confirmDeleteTransaction() {
+    const txId = state.pendingDeleteTxId;
+    if (!txId) return;
+    el.deleteConfirmBtn.disabled = true;
+    el.deleteConfirmBtn.textContent = 'Menghapus...';
+    try {
+      await pb.collection('gate_transactions').delete(txId);
+      state.transactions = state.transactions.filter((t) => t.id !== txId);
+      state.containersByTx.delete(txId);
+      closeDeleteModal();
+      renderBoard();
+      showToast('Transaksi berhasil dihapus.');
+    } catch (err) {
+      showToast(`Gagal menghapus: ${err?.message || 'Coba lagi'}`);
+    } finally {
+      el.deleteConfirmBtn.disabled = false;
+      el.deleteConfirmBtn.textContent = 'Ya, Hapus';
+    }
   }
 
   function csvEscape(value) {
@@ -904,6 +965,12 @@
       const txId = lbBtn.getAttribute('data-lightbox-tx');
       const idx = Number(lbBtn.getAttribute('data-lightbox-idx') || 0);
       openLightbox(txId, idx);
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-delete-tx]');
+    if (delBtn) {
+      openDeleteModal(delBtn.getAttribute('data-delete-tx'));
     }
   }
 
@@ -944,9 +1011,16 @@
   el.lightboxModal.addEventListener('click', (e) => {
     if (e.target === el.lightboxStage) closeLightbox();
   });
+  el.deleteCancelBtn.addEventListener('click', closeDeleteModal);
+  el.deleteConfirmBtn.addEventListener('click', confirmDeleteTransaction);
+  el.deleteModal.addEventListener('click', (e) => {
+    if (e.target === el.deleteModal) closeDeleteModal();
+  });
+
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !el.lightboxModal.classList.contains('hidden')) {
-      closeLightbox();
+    if (e.key === 'Escape') {
+      if (!el.lightboxModal.classList.contains('hidden')) closeLightbox();
+      if (!el.deleteModal.classList.contains('hidden')) closeDeleteModal();
     }
   });
 

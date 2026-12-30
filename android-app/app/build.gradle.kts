@@ -13,8 +13,8 @@ android {
         applicationId = "com.containergate.ocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6.0-staging"
+        versionCode = 8
+        versionName = "1.7.0-staging"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

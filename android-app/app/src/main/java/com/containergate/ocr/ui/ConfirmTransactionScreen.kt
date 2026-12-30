@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -49,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -192,6 +194,8 @@ fun ConfirmTransactionScreen(
     }
 
     var isSaving by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var isDeleting by remember { mutableStateOf(false) }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -323,6 +327,20 @@ fun ConfirmTransactionScreen(
                             contentDescription = "Kembali",
                             tint = Color.White
                         )
+                    }
+                },
+                actions = {
+                    if (existing != null) {
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            enabled = !isSaving && !isDeleting
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Hapus transaksi",
+                                tint = Color(0xFFFCA5A5)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -824,6 +842,53 @@ fun ConfirmTransactionScreen(
         PhotoZoomDialog(
             photo = req,
             onDismiss = { zoomPhoto = null }
+        )
+    }
+
+    if (showDeleteConfirm && existing != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeleting) showDeleteConfirm = false },
+            title = { Text("Hapus Transaksi?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Transaksi ${existing.transaction.licensePlate} beserta fotonya akan dihapus dari perangkat ini dan dari server (jika tersinkron & online).",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isDeleting = true
+                        scope.launch {
+                            val remoteOk = repository.deleteTransaction(existing.transaction.id)
+                            isDeleting = false
+                            showDeleteConfirm = false
+                            Toast.makeText(
+                                context,
+                                if (remoteOk) {
+                                    "Transaksi berhasil dihapus."
+                                } else {
+                                    "Dihapus di HP. Hapus di server gagal (offline)."
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                            onSaved()
+                        }
+                    },
+                    enabled = !isDeleting,
+                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.DangerText)
+                ) {
+                    Text(if (isDeleting) "Menghapus..." else "Hapus", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteConfirm = false },
+                    enabled = !isDeleting
+                ) {
+                    Text("Batal")
+                }
+            }
         )
     }
 }

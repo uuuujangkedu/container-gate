@@ -29,6 +29,7 @@ class AppContainer(context: Context) {
         context = appContext,
         dao = gateDao,
         sessionPreferences = sessionPreferences,
-        syncApiService = syncApiService
+        syncApiService = syncApiService,
+        photoStorage = photoStorage
     )
 }

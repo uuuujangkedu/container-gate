@@ -376,7 +376,8 @@
                 <th scope="col" class="py-3 px-3 w-44">Nomor Polisi</th>
                 <th scope="col" class="py-3 px-3">Kontainer (1 / 2)</th>
                 <th scope="col" class="py-3 px-3 w-48">Foto Bukti</th>
-                <th scope="col" class="py-3 pl-3 pr-4 w-36">Petugas</th>
+                <th scope="col" class="py-3 px-3 w-32">Petugas</th>
+                <th scope="col" class="py-3 pl-2 pr-4 w-24 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody id="txTableBody" class="divide-y divide-slate-200 text-sm"></tbody>
@@ -442,6 +443,41 @@
         height="900"
         class="max-w-full max-h-full object-contain rounded transition-transform duration-150 origin-center select-none"
       />
+    </div>
+  </div>
+
+  <!-- DELETE CONFIRMATION MODAL -->
+  <div
+    id="deleteModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="deleteModalTitle"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+  >
+    <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200">
+        <h2 id="deleteModalTitle" class="text-base font-bold text-slate-900">Hapus Transaksi?</h2>
+      </div>
+      <div class="px-5 py-4 space-y-2">
+        <p id="deleteModalDesc" class="text-sm text-slate-700"></p>
+        <p class="text-xs text-slate-500">Data transaksi, item kontainer, dan foto bukti terkait akan dihapus permanen dari server.</p>
+      </div>
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+        <button
+          id="deleteCancelBtn"
+          type="button"
+          class="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700"
+        >
+          Batal
+        </button>
+        <button
+          id="deleteConfirmBtn"
+          type="button"
+          class="min-h-[40px] px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white disabled:opacity-60"
+        >
+          Ya, Hapus
+        </button>
+      </div>
     </div>
   </div>
 

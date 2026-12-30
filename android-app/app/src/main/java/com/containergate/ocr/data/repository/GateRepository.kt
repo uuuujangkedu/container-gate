@@ -13,6 +13,7 @@ import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.local.UserSessionState
 import com.containergate.ocr.data.remote.LoginResult
 import com.containergate.ocr.data.remote.SyncApiService
+import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.worker.TransactionSyncWorker
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +39,8 @@ class GateRepository(
     private val context: Context,
     private val dao: GateDao,
     private val sessionPreferences: SessionPreferences,
-    private val syncApiService: SyncApiService
+    private val syncApiService: SyncApiService,
+    private val photoStorage: PrivatePhotoStorage
 ) {
     val sessionFlow: StateFlow<UserSessionState> = sessionPreferences.session
 
@@ -139,8 +141,34 @@ class GateRepository(
             ?: TransactionWithContainers(txEntity.copy(id = savedId), containerEntities)
     }
 
-    suspend fun deleteTransaction(txId: Long) {
+    /**
+     * Deletes a transaction locally (Room DB + private photos) and also deletes it on PocketBase
+     * when synced and authenticated. Returns true if remote deletion succeeded or wasn't needed.
+     */
+    suspend fun deleteTransaction(txId: Long): Boolean {
+        val existing = dao.getTransactionWithContainers(txId)
+        var remoteDeletedOrNotNeeded = true
+
+        if (existing != null) {
+            val remoteId = existing.transaction.remoteRecordId
+            val session = sessionPreferences.getCurrent()
+            if (!remoteId.isNullOrBlank() && session.isAuthenticated && session.normalizedServerUrl.isNotBlank()) {
+                val res = syncApiService.deleteGateTransaction(
+                    serverUrl = session.normalizedServerUrl,
+                    authToken = session.authToken,
+                    remoteRecordId = remoteId
+                )
+                remoteDeletedOrNotNeeded = res.isSuccess
+            }
+
+            photoStorage.deletePhotoIfExists(existing.transaction.truckPhotoPath)
+            existing.containers.forEach { item ->
+                photoStorage.deletePhotoIfExists(item.containerPhotoPath)
+            }
+        }
+
         dao.deleteTransaction(txId)
+        return remoteDeletedOrNotNeeded
     }
 
     suspend fun login(serverUrl: String, email: String, password: String): Result<LoginResult> {

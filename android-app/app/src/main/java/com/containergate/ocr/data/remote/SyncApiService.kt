@@ -184,6 +184,31 @@ class SyncApiService {
         }
     }
 
+    suspend fun deleteGateTransaction(
+        serverUrl: String,
+        authToken: String,
+        remoteRecordId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = serverUrl.trim().trimEnd('/')
+            val request = Request.Builder()
+                .url("$baseUrl/api/collections/gate_transactions/records/$remoteRecordId")
+                .header("Authorization", authToken)
+                .delete()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                // 204/200 deleted, 404 already gone on server
+                if (!response.isSuccessful && response.code != 404) {
+                    val bodyStr = response.body?.string().orEmpty()
+                    throw IllegalStateException(
+                        parsePocketBaseError(bodyStr, "Hapus transaksi di server gagal (HTTP ${response.code})")
+                    )
+                }
+            }
+        }
+    }
+
     private fun findRecordIdByClientId(
         baseUrl: String,
         authToken: String,
