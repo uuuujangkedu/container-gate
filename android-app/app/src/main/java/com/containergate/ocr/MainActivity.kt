@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
                         ConfirmTransactionScreen(
                             input = screen.input,
                             repository = container.repository,
+                            photoStorage = container.photoStorage,
+                            ocrProcessor = container.ocrProcessor,
                             whatsAppShareHelper = container.whatsAppShareHelper,
                             onCancel = { currentScreen = AppScreen.Dashboard },
                             onSaved = { currentScreen = AppScreen.Dashboard }

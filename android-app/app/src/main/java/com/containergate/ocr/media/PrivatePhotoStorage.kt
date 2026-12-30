@@ -37,6 +37,31 @@ class PrivatePhotoStorage(private val context: Context) {
     }
 
     /**
+     * Copies a selected gallery image Uri into private gate_photos/ storage and compresses it
+     * using the same pipeline (max 1600px, JPEG 80%, EXIF-normalized, no watermark).
+     */
+    fun importFromUri(uri: Uri, prefix: String): File? {
+        val target = createTempCaptureFile(prefix)
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            } ?: return null
+
+            if (!target.exists() || target.length() == 0L) {
+                target.delete()
+                return null
+            }
+            compressAndNormalizeInPlace(target)
+        } catch (_: Exception) {
+            if (target.exists()) target.delete()
+            null
+        }
+    }
+
+    /**
      * Compresses a captured JPEG in-place to max 1600px on the longest edge and 80% JPEG quality,
      * applying EXIF orientation without adding any watermark.
      */

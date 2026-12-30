@@ -2,6 +2,9 @@ package com.containergate.ocr.ui
 
 import android.app.TimePickerDialog
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,6 +37,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -67,12 +72,21 @@ import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.data.repository.ContainerDraft
 import com.containergate.ocr.data.repository.GateRepository
+import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.media.WhatsAppShareHelper
 import com.containergate.ocr.ocr.ContainerIsoParser
+import com.containergate.ocr.ocr.OcrProcessor
 import com.containergate.ocr.ui.theme.GateColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
+
+private sealed interface GalleryTarget {
+    data object Truck : GalleryTarget
+    data class Container(val index: Int) : GalleryTarget
+}
 
 data class ConfirmTransactionInput(
     val existingTx: TransactionWithContainers? = null,
@@ -84,6 +98,8 @@ data class ConfirmTransactionInput(
 fun ConfirmTransactionScreen(
     input: ConfirmTransactionInput,
     repository: GateRepository,
+    photoStorage: PrivatePhotoStorage,
+    ocrProcessor: OcrProcessor,
     whatsAppShareHelper: WhatsAppShareHelper,
     onCancel: () -> Unit,
     onSaved: () -> Unit
@@ -107,9 +123,15 @@ fun ConfirmTransactionScreen(
                 ?: ""
         )
     }
-    val truckPhotoPath = existing?.transaction?.truckPhotoPath
-        ?: capture?.truckPhotoPath
-        ?: ""
+    var truckPhotoPath by remember {
+        mutableStateOf(
+            existing?.transaction?.truckPhotoPath
+                ?: capture?.truckPhotoPath
+                ?: ""
+        )
+    }
+    var pendingGalleryTarget by remember { mutableStateOf<GalleryTarget?>(null) }
+    var isScanningGallery by remember { mutableStateOf(false) }
 
     val containerDrafts = remember {
         mutableStateListOf<ContainerDraft>().apply {
@@ -162,6 +184,78 @@ fun ConfirmTransactionScreen(
     }
 
     var isSaving by remember { mutableStateOf(false) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val target = pendingGalleryTarget
+        pendingGalleryTarget = null
+        if (uri == null || target == null) return@rememberLauncherForActivityResult
+
+        isScanningGallery = true
+        scope.launch {
+            val prefix = when (target) {
+                GalleryTarget.Truck -> "truck"
+                is GalleryTarget.Container -> "ctr${target.index + 1}"
+            }
+            val file = withContext(Dispatchers.IO) {
+                photoStorage.importFromUri(uri, prefix)
+            }
+            if (file == null) {
+                isScanningGallery = false
+                Toast.makeText(context, "Gagal mengimpor foto dari galeri.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            when (target) {
+                GalleryTarget.Truck -> {
+                    truckPhotoPath = file.absolutePath
+                    val ocrRes = runCatching { ocrProcessor.scanLicensePlate(file) }.getOrNull()
+                    if (!ocrRes?.licensePlate.isNullOrBlank()) {
+                        licensePlate = ocrRes!!.licensePlate
+                        Toast.makeText(context, "Nopol terbaca: ${ocrRes.licensePlate}", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Foto truk diperbarui dari galeri.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                is GalleryTarget.Container -> {
+                    val idx = target.index
+                    if (idx in containerDrafts.indices) {
+                        val current = containerDrafts[idx]
+                        val ocrRes = runCatching { ocrProcessor.scanContainer(file) }.getOrNull()
+                        containerDrafts[idx] = current.copy(
+                            containerPhotoPath = file.absolutePath,
+                            containerNumber = ocrRes?.containerNumber?.ifBlank { current.containerNumber }
+                                ?: current.containerNumber,
+                            isoCode = ocrRes?.isoCode?.ifBlank { current.isoCode } ?: current.isoCode,
+                            sizeFeet = if (!ocrRes?.isoCode.isNullOrBlank()) ocrRes!!.sizeFeet else current.sizeFeet,
+                            containerType = if (!ocrRes?.isoCode.isNullOrBlank()) ocrRes!!.containerType else current.containerType,
+                            isIsoValid = if (!ocrRes?.containerNumber.isNullOrBlank()) {
+                                ocrRes!!.isIsoValid
+                            } else {
+                                current.isIsoValid
+                            }
+                        )
+                        val msg = if (!ocrRes?.containerNumber.isNullOrBlank()) {
+                            "Kontainer ${idx + 1} terbaca: ${ocrRes!!.containerNumber}"
+                        } else {
+                            "Foto kontainer ${idx + 1} diperbarui dari galeri."
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            isScanningGallery = false
+        }
+    }
+
+    fun pickFromGallery(target: GalleryTarget) {
+        pendingGalleryTarget = target
+        galleryLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     fun saveAndFinish(shareToWa: Boolean) {
         if (licensePlate.isBlank()) {
@@ -270,6 +364,20 @@ fun ConfirmTransactionScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Direction + Time Card
+            if (isScanningGallery) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = GateColors.CargoOrange
+                    )
+                    Text(
+                        text = "Mengimpor & membaca OCR dari foto galeri...",
+                        fontSize = 12.sp,
+                        color = GateColors.InkSecondary
+                    )
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
                 border = BorderStroke(1.dp, GateColors.BorderSlate),
@@ -363,38 +471,70 @@ fun ConfirmTransactionScreen(
                 border = BorderStroke(1.dp, GateColors.BorderSlate),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (truckPhotoPath.isNotBlank() && File(truckPhotoPath).exists()) {
-                        AsyncImage(
-                            model = File(truckPhotoPath),
-                            contentDescription = "Foto truk",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(GateColors.PaperBg)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Foto Truk & Nomor Polisi",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = GateColors.InkPrimary
                         )
+                        OutlinedButton(
+                            onClick = { pickFromGallery(GalleryTarget.Truck) },
+                            enabled = !isScanningGallery,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (truckPhotoPath.isNotBlank()) "Ganti Galeri" else "Upload Galeri",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
 
-                    OutlinedTextField(
-                        value = licensePlate,
-                        onValueChange = { licensePlate = it.uppercase() },
-                        label = { Text("Nomor Polisi (Nopol)") },
-                        placeholder = { Text("B 9216 UIZ") },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (truckPhotoPath.isNotBlank() && File(truckPhotoPath).exists()) {
+                            AsyncImage(
+                                model = File(truckPhotoPath),
+                                contentDescription = "Foto truk",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(GateColors.PaperBg)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = licensePlate,
+                            onValueChange = { licensePlate = it.uppercase() },
+                            label = { Text("Nomor Polisi (Nopol)") },
+                            placeholder = { Text("B 9216 UIZ") },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -444,15 +584,34 @@ fun ConfirmTransactionScreen(
                                 }
                             }
 
-                            if (containerDrafts.size > 1) {
-                                IconButton(
-                                    onClick = { containerDrafts.removeAt(index) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { pickFromGallery(GalleryTarget.Container(index)) },
+                                    enabled = !isScanningGallery,
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Hapus kontainer ${index + 1}",
-                                        tint = GateColors.DangerText
+                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (draft.containerPhotoPath.isNotBlank()) "Ganti" else "Galeri",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
+                                }
+                                if (containerDrafts.size > 1) {
+                                    IconButton(
+                                        onClick = { containerDrafts.removeAt(index) }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Hapus kontainer ${index + 1}",
+                                            tint = GateColors.DangerText
+                                        )
+                                    }
                                 }
                             }
                         }

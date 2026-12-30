@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -28,12 +29,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -133,6 +136,35 @@ fun CameraCaptureScreen(
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
 
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isCapturing = true
+        val prefix = when (currentStep) {
+            CaptureStep.TRUCK -> "truck"
+            CaptureStep.CONTAINER_1 -> "ctr1"
+            CaptureStep.CONTAINER_2 -> "ctr2"
+        }
+        scope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                photoStorage.importFromUri(uri, prefix)
+            }
+            isCapturing = false
+            if (imported != null) {
+                previewFile = imported
+            } else {
+                Toast.makeText(context, "Gagal membaca foto dari galeri.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun openGalleryPicker() {
+        galleryPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
     fun finishAndRunOcr() {
         val tFile = truckFile
         val c1File = container1File
@@ -168,7 +200,7 @@ fun CameraCaptureScreen(
         }
     }
 
-    if (!hasCameraPermission) {
+    if (!hasCameraPermission && previewFile == null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -187,7 +219,7 @@ fun CameraCaptureScreen(
                     fontSize = 18.sp
                 )
                 Text(
-                    text = "ContainerGate OCR membutuhkan akses kamera untuk memotret nopol truk dan kode kontainer secara offline.",
+                    text = "ContainerGate OCR membutuhkan akses kamera untuk memotret nopol truk dan kode kontainer, atau Anda bisa memilih foto dari galeri.",
                     color = Color.White.copy(alpha = 0.85f),
                     fontSize = 14.sp
                 )
@@ -196,6 +228,15 @@ fun CameraCaptureScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
                 ) {
                     Text("Izinkan Kamera")
+                }
+                OutlinedButton(
+                    onClick = { openGalleryPicker() },
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pilih Foto dari Galeri")
                 }
                 OutlinedButton(
                     onClick = {
@@ -382,55 +423,85 @@ fun CameraCaptureScreen(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .border(4.dp, Color.White, CircleShape)
-                        .padding(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Button(
-                        onClick = {
-                            val capture = imageCapture ?: return@Button
-                            if (isCapturing) return@Button
-                            isCapturing = true
-                            val prefix = when (currentStep) {
-                                CaptureStep.TRUCK -> "truck"
-                                CaptureStep.CONTAINER_1 -> "ctr1"
-                                CaptureStep.CONTAINER_2 -> "ctr2"
-                            }
-                            val targetFile = photoStorage.createTempCaptureFile(prefix)
-                            val outputOpts = ImageCapture.OutputFileOptions.Builder(targetFile).build()
-                            capture.takePicture(
-                                outputOpts,
-                                ContextCompat.getMainExecutor(context),
-                                object : ImageCapture.OnImageSavedCallback {
-                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                photoStorage.compressAndNormalizeInPlace(targetFile)
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        OutlinedButton(
+                            onClick = { openGalleryPicker() },
+                            enabled = !isCapturing,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoLibrary,
+                                contentDescription = "Pilih foto dari galeri",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Galeri", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .border(4.dp, Color.White, CircleShape)
+                            .padding(6.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val capture = imageCapture ?: return@Button
+                                if (isCapturing) return@Button
+                                isCapturing = true
+                                val prefix = when (currentStep) {
+                                    CaptureStep.TRUCK -> "truck"
+                                    CaptureStep.CONTAINER_1 -> "ctr1"
+                                    CaptureStep.CONTAINER_2 -> "ctr2"
+                                }
+                                val targetFile = photoStorage.createTempCaptureFile(prefix)
+                                val outputOpts = ImageCapture.OutputFileOptions.Builder(targetFile).build()
+                                capture.takePicture(
+                                    outputOpts,
+                                    ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageSavedCallback {
+                                        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    photoStorage.compressAndNormalizeInPlace(targetFile)
+                                                }
+                                                isCapturing = false
+                                                previewFile = targetFile
                                             }
+                                        }
+
+                                        override fun onError(exception: ImageCaptureException) {
                                             isCapturing = false
-                                            previewFile = targetFile
+                                            Toast.makeText(
+                                                context,
+                                                "Gagal mengambil foto: ${exception.message}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     }
+                                )
+                            },
+                            enabled = !isCapturing,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                            modifier = Modifier.fillMaxSize()
+                        ) {}
+                    }
 
-                                    override fun onError(exception: ImageCaptureException) {
-                                        isCapturing = false
-                                        Toast.makeText(
-                                            context,
-                                            "Gagal mengambil foto: ${exception.message}",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                }
-                            )
-                        },
-                        enabled = !isCapturing,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                        modifier = Modifier.fillMaxSize()
-                    ) {}
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         } else {
