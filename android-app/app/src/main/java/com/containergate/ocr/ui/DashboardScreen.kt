@@ -41,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +83,9 @@ import com.containergate.ocr.data.repository.GateRepository
 import com.containergate.ocr.export.ShiftExportManager
 import com.containergate.ocr.media.WhatsAppShareHelper
 import com.containergate.ocr.ui.theme.GateColors
+import com.containergate.ocr.update.AppReleaseInfo
+import com.containergate.ocr.update.AppUpdateManager
+import com.containergate.ocr.update.InstallLaunchResult
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
@@ -99,6 +104,7 @@ fun DashboardScreen(
     repository: GateRepository,
     whatsAppShareHelper: WhatsAppShareHelper,
     shiftExportManager: ShiftExportManager,
+    appUpdateManager: AppUpdateManager,
     onStartScan: () -> Unit,
     onEditTransaction: (Long) -> Unit,
     onOpenSettings: () -> Unit
@@ -109,8 +115,18 @@ fun DashboardScreen(
     val activeShift by repository.observeActiveShift().collectAsState(initial = null)
     val pendingSyncCount by repository.observePendingSyncCount().collectAsState(initial = 0)
 
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedUpdateApk by remember { mutableStateOf<File?>(null) }
+
     LaunchedEffect(Unit) {
         repository.ensureActiveShift()
+        appUpdateManager.checkLatestRelease().onSuccess { info ->
+            if (info?.isUpdateAvailable == true) {
+                availableUpdate = info
+            }
+        }
     }
 
     val transactionsFlow = remember(activeShift?.id) {
@@ -240,6 +256,106 @@ fun DashboardScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val update = availableUpdate
+            if (update != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.CobaltBg),
+                        border = BorderStroke(1.dp, GateColors.CobaltText.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pembaruan ${update.tagName} tersedia",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = GateColors.CobaltText
+                                    )
+                                    Text(
+                                        text = "Perbarui langsung tanpa menghapus data shift lokal.",
+                                        fontSize = 12.sp,
+                                        color = GateColors.InkSecondary
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        val readyApk = downloadedUpdateApk?.takeIf { it.exists() }
+                                        if (readyApk != null) {
+                                            val res = appUpdateManager.installApk(readyApk)
+                                            if (res == InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Aktifkan izin instalasi aplikasi ini lalu tekan Pasang lagi.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        } else {
+                                            isDownloadingUpdate = true
+                                            updateProgress = 0f
+                                            scope.launch {
+                                                val dl = appUpdateManager.downloadApk(update) { pct ->
+                                                    updateProgress = pct
+                                                }
+                                                isDownloadingUpdate = false
+                                                dl.onSuccess { file ->
+                                                    downloadedUpdateApk = file
+                                                    val res = appUpdateManager.installApk(file)
+                                                    if (res == InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION) {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Aktifkan izin instalasi sumber ini, lalu tekan Pasang.",
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
+                                                }.onFailure { err ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.message ?: "Gagal mengunduh update.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    enabled = !isDownloadingUpdate,
+                                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isDownloadingUpdate -> "${(updateProgress * 100).toInt()}%"
+                                            downloadedUpdateApk?.exists() == true -> "Pasang"
+                                            else -> "Update"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (isDownloadingUpdate) {
+                                LinearProgressIndicator(
+                                    progress = { updateProgress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = GateColors.CargoOrange
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (pendingSyncCount > 0) {
                 item {
                     SyncPendingBanner(

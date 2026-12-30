@@ -17,6 +17,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -26,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -34,28 +38,37 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.containergate.ocr.BuildConfig
 import com.containergate.ocr.data.local.UserSessionState
 import com.containergate.ocr.data.repository.GateRepository
 import com.containergate.ocr.ui.theme.GateColors
+import com.containergate.ocr.update.AppReleaseInfo
+import com.containergate.ocr.update.AppUpdateManager
+import com.containergate.ocr.update.InstallLaunchResult
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerSettingsScreen(
     session: UserSessionState,
     repository: GateRepository,
+    appUpdateManager: AppUpdateManager,
     canNavigateBack: Boolean,
     onAuthenticated: () -> Unit,
     onBack: () -> Unit
@@ -63,11 +76,19 @@ fun ServerSettingsScreen(
     var serverUrl by remember(session.serverUrl) { mutableStateOf(session.serverUrl) }
     var email by remember(session.userEmail) { mutableStateOf(session.userEmail) }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var offlineOfficerName by remember(session.officerName) {
         mutableStateOf(session.officerName.ifBlank { "Petugas Gerbang" })
     }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -221,7 +242,27 @@ fun ServerSettingsScreen(
                         onValueChange = { password = it },
                         label = { Text("Kata Sandi") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) {
+                                        Icons.Default.VisibilityOff
+                                    } else {
+                                        Icons.Default.Visibility
+                                    },
+                                    contentDescription = if (showPassword) {
+                                        "Sembunyikan kata sandi"
+                                    } else {
+                                        "Tampilkan kata sandi"
+                                    }
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                     )
@@ -306,6 +347,156 @@ fun ServerSettingsScreen(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Lanjut Mode Offline Saja", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                border = BorderStroke(1.dp, GateColors.BorderSlate),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = GateColors.HarborNavy
+                        )
+                        Column {
+                            Text(
+                                text = "Pembaruan Aplikasi",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GateColors.InkPrimary
+                            )
+                            Text(
+                                text = "Terpasang: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = GateColors.InkSecondary
+                            )
+                        }
+                    }
+
+                    if (!updateStatusText.isNullOrBlank()) {
+                        val isPositive = updateInfo?.isUpdateAvailable == true
+                        Text(
+                            text = updateStatusText!!,
+                            fontSize = 13.sp,
+                            color = if (isPositive) GateColors.EmeraldText else GateColors.InkSecondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (isPositive) GateColors.EmeraldBg else GateColors.PaperBg,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(10.dp)
+                        )
+                    }
+
+                    if (isDownloadingUpdate) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = GateColors.CargoOrange
+                            )
+                            Text(
+                                text = "Mengunduh pembaruan... ${(downloadProgress * 100).toInt()}%",
+                                fontSize = 12.sp,
+                                color = GateColors.InkSecondary
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                isCheckingUpdate = true
+                                updateStatusText = null
+                                scope.launch {
+                                    val res = appUpdateManager.checkLatestRelease()
+                                    isCheckingUpdate = false
+                                    res.onSuccess { info ->
+                                        updateInfo = info
+                                        updateStatusText = when {
+                                            info == null -> "Belum ada rilis APK tersedia di GitHub."
+                                            info.isUpdateAvailable -> "Versi baru ${info.tagName} tersedia (${String.format("%.1f", info.apkSizeBytes / (1024f * 1024f))} MB)."
+                                            else -> "Aplikasi sudah versi terbaru (${info.tagName})."
+                                        }
+                                    }.onFailure { err ->
+                                        updateStatusText = err.message ?: "Gagal memeriksa pembaruan."
+                                    }
+                                }
+                            },
+                            enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = if (isCheckingUpdate) "Memeriksa..." else "Cek Pembaruan",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        val available = updateInfo?.takeIf { it.isUpdateAvailable }
+                        if (available != null) {
+                            Button(
+                                onClick = {
+                                    val readyApk = downloadedApkFile?.takeIf { it.exists() }
+                                    if (readyApk != null) {
+                                        val launchRes = appUpdateManager.installApk(readyApk)
+                                        if (launchRes == InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION) {
+                                            updateStatusText = "Aktifkan izin 'Izinkan dari sumber ini' di pengaturan, lalu tekan Pasang APK kembali."
+                                        }
+                                    } else {
+                                        isDownloadingUpdate = true
+                                        downloadProgress = 0f
+                                        scope.launch {
+                                            val dlRes = appUpdateManager.downloadApk(available) { pct ->
+                                                downloadProgress = pct
+                                            }
+                                            isDownloadingUpdate = false
+                                            dlRes.onSuccess { file ->
+                                                downloadedApkFile = file
+                                                val launchRes = appUpdateManager.installApk(file)
+                                                if (launchRes == InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION) {
+                                                    updateStatusText = "Unduhan selesai. Aktifkan izin instalasi aplikasi ini di pengaturan, lalu tekan Pasang APK."
+                                                } else {
+                                                    updateStatusText = "Installer Android dibuka untuk memperbarui aplikasi."
+                                                }
+                                            }.onFailure { err ->
+                                                updateStatusText = err.message ?: "Gagal mengunduh file update."
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isDownloadingUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = if (downloadedApkFile?.exists() == true) "Pasang APK" else "Update Sekarang",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -25,6 +25,7 @@
     loginForm: document.getElementById('loginForm'),
     loginEmail: document.getElementById('loginEmail'),
     loginPassword: document.getElementById('loginPassword'),
+    togglePasswordBtn: document.getElementById('togglePasswordBtn'),
     loginSubmitBtn: document.getElementById('loginSubmitBtn'),
     loginError: document.getElementById('loginError'),
 
@@ -810,6 +811,16 @@
   }
 
   // Event Listeners
+  if (el.togglePasswordBtn) {
+    el.togglePasswordBtn.addEventListener('click', () => {
+      const showing = el.loginPassword.type === 'text';
+      el.loginPassword.type = showing ? 'password' : 'text';
+      el.togglePasswordBtn.textContent = showing ? 'Lihat' : 'Tutup';
+      el.togglePasswordBtn.setAttribute('aria-pressed', String(!showing));
+      el.togglePasswordBtn.setAttribute('aria-label', showing ? 'Tampilkan kata sandi' : 'Sembunyikan kata sandi');
+    });
+  }
+
   el.loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = el.loginEmail.value.trim();

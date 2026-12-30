@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
                         ServerSettingsScreen(
                             session = session,
                             repository = container.repository,
+                            appUpdateManager = container.appUpdateManager,
                             canNavigateBack = session.isConfigured,
                             onAuthenticated = { currentScreen = AppScreen.Dashboard },
                             onBack = { currentScreen = AppScreen.Dashboard }
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
                             repository = container.repository,
                             whatsAppShareHelper = container.whatsAppShareHelper,
                             shiftExportManager = container.shiftExportManager,
+                            appUpdateManager = container.appUpdateManager,
                             onStartScan = { currentScreen = AppScreen.Camera },
                             onEditTransaction = { txId ->
                                 scope.launch {

@@ -6,6 +6,9 @@
     <external-files-path
         name="shift_exports"
         path="Documents/exports/" />
+    <external-files-path
+        name="app_updates"
+        path="Download/updates/" />
     <cache-path
         name="cache_files"
         path="." />

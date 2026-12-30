@@ -10,6 +10,7 @@ import com.containergate.ocr.export.ShiftExportManager
 import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.media.WhatsAppShareHelper
 import com.containergate.ocr.ocr.OcrProcessor
+import com.containergate.ocr.update.AppUpdateManager
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -22,6 +23,7 @@ class AppContainer(context: Context) {
     val ocrProcessor: OcrProcessor = OcrProcessor(appContext)
     val whatsAppShareHelper: WhatsAppShareHelper = WhatsAppShareHelper(appContext, photoStorage)
     val shiftExportManager: ShiftExportManager = ShiftExportManager(appContext)
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(appContext)
 
     val repository: GateRepository = GateRepository(
         context = appContext,
