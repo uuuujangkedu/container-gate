@@ -113,17 +113,24 @@ class GateRepository(
         val shift = ensureActiveShift()
         val officer = sessionPreferences.getCurrent().officerName.ifBlank { shift.officerName }
         val now = System.currentTimeMillis()
+        val capturedMillis = existingCapturedAtMillis ?: now
+        val effectiveShiftDate = resolveTransactionDate(
+            shiftDate = shift.shiftDate,
+            shiftType = shift.shiftType,
+            capturedAtMillis = capturedMillis,
+            displayTimeMillis = displayTimeMillis
+        )
 
         val txEntity = GateTransactionEntity(
             id = existingTxId ?: 0L,
             clientTxId = existingClientTxId ?: UUID.randomUUID().toString(),
             shiftSessionId = shift.id,
-            shiftDate = shift.shiftDate,
+            shiftDate = effectiveShiftDate,
             shiftType = shift.shiftType,
             officerName = officer,
             licensePlate = licensePlate.uppercase().replace(Regex("\\s+"), ""),
             direction = direction,
-            capturedAtMillis = existingCapturedAtMillis ?: now,
+            capturedAtMillis = capturedMillis,
             displayTimeMillis = displayTimeMillis,
             truckPhotoPath = truckPhotoPath,
             syncStatus = SyncStatus.PENDING,
@@ -253,6 +260,40 @@ class GateRepository(
         fun defaultShiftType(): String {
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             return if (hour in 7..18) ShiftType.PAGI else ShiftType.MALAM
+        }
+
+        /**
+         * Resolves the calendar date of a transaction during Shift MALAM:
+         * - If captured after midnight (00:00..06:59) and display_time is pre-midnight (19:00..23:59),
+         *   the transaction belongs to the previous calendar day (shiftDate - 1 day).
+         * - If captured in the evening (19:00..23:59) and display_time is post-midnight (00:00..06:59),
+         *   the transaction belongs to the next calendar day (shiftDate + 1 day).
+         */
+        fun resolveTransactionDate(
+            shiftDate: String,
+            shiftType: String,
+            capturedAtMillis: Long,
+            displayTimeMillis: Long
+        ): String {
+            if (shiftType != ShiftType.MALAM) return shiftDate
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val baseDate = runCatching { sdf.parse(shiftDate) }.getOrNull() ?: return shiftDate
+
+            val capHour = Calendar.getInstance().apply { timeInMillis = capturedAtMillis }.get(Calendar.HOUR_OF_DAY)
+            val dispHour = Calendar.getInstance().apply { timeInMillis = displayTimeMillis }.get(Calendar.HOUR_OF_DAY)
+
+            val dayOffset = when {
+                capHour < 7 && dispHour >= 19 -> -1
+                capHour >= 19 && dispHour < 7 -> 1
+                else -> 0
+            }
+            if (dayOffset == 0) return shiftDate
+
+            val cal = Calendar.getInstance().apply {
+                time = baseDate
+                add(Calendar.DAY_OF_YEAR, dayOffset)
+            }
+            return sdf.format(cal.time)
         }
     }
 }

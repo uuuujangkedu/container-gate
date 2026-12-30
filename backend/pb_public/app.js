@@ -103,6 +103,14 @@
     accountCancelBtn: document.getElementById('accountCancelBtn'),
     accountSubmitBtn: document.getElementById('accountSubmitBtn'),
 
+    exportModal: document.getElementById('exportModal'),
+    exportSummaryInfo: document.getElementById('exportSummaryInfo'),
+    exportDirectionSelect: document.getElementById('exportDirectionSelect'),
+    exportFormatSelect: document.getElementById('exportFormatSelect'),
+    exportCloseBtn: document.getElementById('exportCloseBtn'),
+    exportCancelBtn: document.getElementById('exportCancelBtn'),
+    exportConfirmBtn: document.getElementById('exportConfirmBtn'),
+
     toastBanner: document.getElementById('toastBanner'),
   };
 
@@ -816,14 +824,15 @@
     return str;
   }
 
-  function exportFilteredCsv() {
-    const rows = getFilteredTransactions();
-    if (!rows.length) {
-      showToast('Tidak ada data untuk diexport');
-      return;
-    }
+  function buildExportRows(txList) {
+    const ordered = txList.slice().sort((a, b) => {
+      const ka = `${a.shift_date || ''} ${a.display_time || ''}`;
+      const kb = `${b.shift_date || ''} ${b.display_time || ''}`;
+      return ka.localeCompare(kb);
+    });
 
     const headers = [
+      'No',
       'Tanggal',
       'Shift',
       'Jam',
@@ -841,62 +850,166 @@
       'Waktu_Capture',
     ];
 
-    const csvLines = [headers.join(',')];
-
-    for (const tx of rows) {
+    const dataRows = [];
+    let rowNo = 1;
+    for (const tx of ordered) {
       const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
       if (items.length === 0) {
-        csvLines.push(
-          [
+        dataRows.push([
+          rowNo++,
+          tx.shift_date,
+          tx.shift_type,
+          tx.display_time,
+          tx.direction,
+          compactCode(tx.license_plate),
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          tx.officer_name,
+          tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
+          tx.captured_at,
+        ]);
+      } else {
+        for (const item of items) {
+          dataRows.push([
+            rowNo++,
             tx.shift_date,
             tx.shift_type,
             tx.display_time,
             tx.direction,
             compactCode(tx.license_plate),
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
+            item.sequence_order,
+            compactCode(item.container_number),
+            item.iso_code || '',
+            item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
+            item.size_feet,
+            resolveContainerType(item),
+            item.load_status,
             tx.officer_name,
             tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
             tx.captured_at,
-          ]
-            .map(csvEscape)
-            .join(',')
-        );
-      } else {
-        for (const item of items) {
-          csvLines.push(
-            [
-              tx.shift_date,
-              tx.shift_type,
-              tx.display_time,
-              tx.direction,
-              compactCode(tx.license_plate),
-              item.sequence_order,
-              compactCode(item.container_number),
-              item.iso_code || '',
-              item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
-              item.size_feet,
-              resolveContainerType(item),
-              item.load_status,
-              tx.officer_name,
-              tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
-              tx.captured_at,
-            ]
-              .map(csvEscape)
-              .join(',')
-          );
+          ]);
         }
       }
+    }
+    return { headers, dataRows };
+  }
+
+  function openExportModal() {
+    const baseRows = getFilteredTransactions();
+    const inCount = baseRows.filter((t) => t.direction === 'IN').length;
+    const outCount = baseRows.filter((t) => t.direction === 'OUT').length;
+    el.exportSummaryInfo.textContent = `Data sesuai filter saat ini: ${baseRows.length} truk (${inCount} IN, ${outCount} OUT).`;
+    if (el.filterDirection && el.filterDirection.value !== 'ALL') {
+      el.exportDirectionSelect.value = el.filterDirection.value;
+    } else {
+      el.exportDirectionSelect.value = 'BOTH';
+    }
+    el.exportFormatSelect.value = 'XLSX';
+    el.exportModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    el.exportConfirmBtn.focus();
+  }
+
+  function closeExportModal() {
+    el.exportModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  function runExport() {
+    const baseRows = getFilteredTransactions();
+    const dirChoice = el.exportDirectionSelect.value;
+    const formatChoice = el.exportFormatSelect.value;
+
+    const selectedTx = dirChoice === 'BOTH'
+      ? baseRows
+      : baseRows.filter((t) => t.direction === dirChoice);
+
+    if (!selectedTx.length) {
+      showToast('Tidak ada data transaksi sesuai pilihan arah.');
+      return;
     }
 
     const dateTag = el.filterDate.value || 'semua-tanggal';
     const shiftTag = el.filterShift.value.toLowerCase();
-    const filename = `containergate_${dateTag}_${shiftTag}.csv`;
+    const dirTag = dirChoice.toLowerCase();
+
+    if (formatChoice === 'XLSX') {
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel belum termuat. Coba pilih CSV atau muat ulang halaman.');
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const colWidths = [
+        { wch: 5 }, { wch: 12 }, { wch: 8 }, { wch: 7 }, { wch: 6 },
+        { wch: 13 }, { wch: 8 }, { wch: 15 }, { wch: 9 }, { wch: 11 },
+        { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 24 },
+      ];
+
+      function appendSheet(name, txSubset) {
+        const { headers, dataRows } = buildExportRows(txSubset);
+        const ws = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+        ws['!cols'] = colWidths;
+        XLSX.utils.book_append_sheet(wb, ws, name);
+      }
+
+      if (dirChoice === 'BOTH') {
+        appendSheet('Semua (IN & OUT)', selectedTx);
+        appendSheet('Masuk (IN)', selectedTx.filter((t) => t.direction === 'IN'));
+        appendSheet('Keluar (OUT)', selectedTx.filter((t) => t.direction === 'OUT'));
+      } else if (dirChoice === 'IN') {
+        appendSheet('Masuk (IN)', selectedTx);
+      } else {
+        appendSheet('Keluar (OUT)', selectedTx);
+      }
+
+      // Summary sheet
+      let in20 = 0; let in40 = 0; let out20 = 0; let out40 = 0; let fl = 0; let mt = 0;
+      for (const tx of selectedTx) {
+        for (const c of (state.containersByTx.get(tx.id) || [])) {
+          if (tx.direction === 'IN') {
+            if (c.size_feet === "20'") in20++; else if (c.size_feet === "40'") in40++;
+          } else if (tx.direction === 'OUT') {
+            if (c.size_feet === "20'") out20++; else if (c.size_feet === "40'") out40++;
+          }
+          if (c.load_status === 'FL') fl++; else if (c.load_status === 'MT') mt++;
+        }
+      }
+      const summaryAoa = [
+        ['Metrik', 'Jumlah'],
+        ['Total Truk', selectedTx.length],
+        ['Total Box Kontainer', in20 + in40 + out20 + out40],
+        ['IN Total (Box)', in20 + in40],
+        ["IN 20'", in20],
+        ["IN 40'", in40],
+        ['OUT Total (Box)', out20 + out40],
+        ["OUT 20'", out20],
+        ["OUT 40'", out40],
+        ["Total 20'", in20 + out20],
+        ["Total 40'", in40 + out40],
+        ['Full (FL)', fl],
+        ['Empty (MT)', mt],
+      ];
+      const wsSummary = XLSX.utils.aoa_to_sheet(summaryAoa);
+      wsSummary['!cols'] = [{ wch: 24 }, { wch: 12 }];
+      XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
+
+      const filename = `containergate_${dateTag}_${shiftTag}_${dirTag}.xlsx`;
+      XLSX.writeFile(wb, filename);
+      closeExportModal();
+      showToast(`Excel diunduh: ${filename}`);
+      return;
+    }
+
+    // CSV export
+    const { headers, dataRows } = buildExportRows(selectedTx);
+    const csvLines = [headers.join(','), ...dataRows.map((row) => row.map(csvEscape).join(','))];
+    const filename = `containergate_${dateTag}_${shiftTag}_${dirTag}.csv`;
     const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -906,6 +1019,7 @@
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    closeExportModal();
     showToast(`CSV diunduh: ${filename}`);
   }
 
@@ -1056,7 +1170,15 @@
 
   el.refreshBtn.addEventListener('click', () => loadAllData());
   el.retryLoadBtn.addEventListener('click', () => loadAllData());
-  el.exportCsvBtn.addEventListener('click', exportFilteredCsv);
+  el.exportCsvBtn.addEventListener('click', openExportModal);
+  if (el.exportCloseBtn) el.exportCloseBtn.addEventListener('click', closeExportModal);
+  if (el.exportCancelBtn) el.exportCancelBtn.addEventListener('click', closeExportModal);
+  if (el.exportConfirmBtn) el.exportConfirmBtn.addEventListener('click', runExport);
+  if (el.exportModal) {
+    el.exportModal.addEventListener('click', (e) => {
+      if (e.target === el.exportModal) closeExportModal();
+    });
+  }
 
   el.filterDate.addEventListener('change', renderBoard);
   el.clearDateBtn.addEventListener('click', () => {
@@ -1146,6 +1268,7 @@
       if (!el.lightboxModal.classList.contains('hidden')) closeLightbox();
       if (!el.deleteModal.classList.contains('hidden')) closeDeleteModal();
       if (el.accountModal && !el.accountModal.classList.contains('hidden')) closeAccountModal();
+      if (el.exportModal && !el.exportModal.classList.contains('hidden')) closeExportModal();
     }
   });
 

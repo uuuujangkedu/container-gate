@@ -90,6 +90,8 @@ import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.local.UserSessionState
 import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.data.repository.GateRepository
+import com.containergate.ocr.export.ExportDirectionFilter
+import com.containergate.ocr.export.ExportFormat
 import com.containergate.ocr.export.ShiftExportManager
 import com.containergate.ocr.media.WhatsAppShareHelper
 import com.containergate.ocr.ui.theme.GateColors
@@ -147,6 +149,7 @@ fun DashboardScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(DashboardFilter.ALL) }
     var showShiftDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
     var zoomPhoto by remember { mutableStateOf<ZoomPhotoRequest?>(null) }
     var pendingDeleteTx by remember { mutableStateOf<TransactionWithContainers?>(null) }
     var isDeletingTx by remember { mutableStateOf(false) }
@@ -525,14 +528,10 @@ fun DashboardScreen(
                     transactions = filteredTransactions,
                     onSwitchShift = { showShiftDialog = true },
                     onExportCsv = {
-                        val shift = activeShift
-                        if (shift == null || transactions.isEmpty()) {
+                        if (activeShift == null || transactions.isEmpty()) {
                             Toast.makeText(context, "Belum ada data transaksi di shift ini.", Toast.LENGTH_SHORT).show()
                         } else {
-                            scope.launch {
-                                val list = repository.getTransactionsForExport(shift.id)
-                                shiftExportManager.exportAndShareCsv(shift, list)
-                            }
+                            showExportDialog = true
                         }
                     }
                 )
@@ -622,6 +621,23 @@ fun DashboardScreen(
                 scope.launch {
                     repository.switchShift(date, type, officer)
                     showShiftDialog = false
+                }
+            }
+        )
+    }
+
+    if (showExportDialog && activeShift != null) {
+        ExportShiftDialog(
+            onDismiss = { showExportDialog = false },
+            onExport = { dirFilter, fmt ->
+                showExportDialog = false
+                val shift = activeShift!!
+                scope.launch {
+                    val list = repository.getTransactionsForExport(shift.id)
+                    val out = shiftExportManager.exportAndShare(shift, list, dirFilter, fmt)
+                    if (out == null) {
+                        Toast.makeText(context, "Tidak ada data sesuai pilihan arah.", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
@@ -797,7 +813,7 @@ private fun ShiftSummaryCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Export CSV", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Export", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1142,6 +1158,72 @@ private fun SwitchShiftDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
             ) {
                 Text("Simpan Shift")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ExportShiftDialog(
+    onDismiss: () -> Unit,
+    onExport: (ExportDirectionFilter, ExportFormat) -> Unit
+) {
+    var selectedDir by remember { mutableStateOf(ExportDirectionFilter.BOTH) }
+    var selectedFormat by remember { mutableStateOf(ExportFormat.XLSX) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Export Data Shift", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Pilih Arah Transaksi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GateColors.InkSecondary)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ExportDirectionFilter.entries.forEach { dir ->
+                        val active = selectedDir == dir
+                        Button(
+                            onClick = { selectedDir = dir },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) GateColors.HarborNavy else GateColors.PaperBg,
+                                contentColor = if (active) Color.White else GateColors.InkPrimary
+                            )
+                        ) {
+                            Text(dir.label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                Text("Format File", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GateColors.InkSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExportFormat.entries.forEach { fmt ->
+                        val active = selectedFormat == fmt
+                        Button(
+                            onClick = { selectedFormat = fmt },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (active) GateColors.CargoOrange else GateColors.PaperBg,
+                                contentColor = if (active) Color.White else GateColors.InkPrimary
+                            )
+                        ) {
+                            Text(fmt.label, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onExport(selectedDir, selectedFormat) },
+                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
+            ) {
+                Text("Export Sekarang", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

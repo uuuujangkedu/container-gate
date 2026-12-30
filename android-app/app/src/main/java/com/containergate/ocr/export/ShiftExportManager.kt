@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Environment
 import androidx.core.content.FileProvider
+import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.DirectionType
+import com.containergate.ocr.data.local.LoadStatus
 import com.containergate.ocr.data.local.ShiftSessionEntity
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.remote.SyncApiService
@@ -11,52 +14,183 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 
+enum class ExportDirectionFilter(val label: String, val fileTag: String) {
+    BOTH("Keduanya (IN & OUT)", "in_out"),
+    IN_ONLY("Masuk (IN) Saja", "in"),
+    OUT_ONLY("Keluar (OUT) Saja", "out")
+}
+
+enum class ExportFormat(val label: String, val ext: String, val mimeType: String) {
+    XLSX(
+        "Excel (.xlsx)",
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ),
+    CSV("CSV (.csv)", "csv", "text/csv")
+}
+
 class ShiftExportManager(private val context: Context) {
 
-    fun exportAndShareCsv(
+    fun exportAndShare(
         shift: ShiftSessionEntity,
-        transactions: List<TransactionWithContainers>
-    ): File {
-        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
-        val exportDir = File(baseDir, "exports").apply { mkdirs() }
-        val fileName = "containergate_${shift.shiftDate}_${shift.shiftType.lowercase()}.csv"
-        val csvFile = File(exportDir, fileName)
-
-        val sb = StringBuilder()
-        sb.appendLine(
-            "Tanggal,Shift,Jam,Arah,Nopol,Urutan_Kontainer,No_Kontainer,Kode_ISO,Valid_ISO,Ukuran,Tipe_Kontainer,Muatan,Petugas,Status_Sync,Waktu_Capture"
+        transactions: List<TransactionWithContainers>,
+        directionFilter: ExportDirectionFilter = ExportDirectionFilter.BOTH,
+        format: ExportFormat = ExportFormat.XLSX
+    ): File? {
+        val filtered = when (directionFilter) {
+            ExportDirectionFilter.BOTH -> transactions
+            ExportDirectionFilter.IN_ONLY -> transactions.filter { it.transaction.direction == DirectionType.IN }
+            ExportDirectionFilter.OUT_ONLY -> transactions.filter { it.transaction.direction == DirectionType.OUT }
+        }.sortedWith(
+            compareBy<TransactionWithContainers> { it.transaction.shiftDate }
+                .thenBy { SyncApiService.formatDisplayTime(it.transaction.displayTimeMillis) }
+                .thenBy { it.transaction.id }
         )
 
-        for (txWithItems in transactions) {
+        if (filtered.isEmpty()) return null
+
+        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
+        val exportDir = File(baseDir, "exports").apply { mkdirs() }
+        val fileName = "containergate_${shift.shiftDate}_${shift.shiftType.lowercase()}_${directionFilter.fileTag}.${format.ext}"
+        val outFile = File(exportDir, fileName)
+
+        when (format) {
+            ExportFormat.XLSX -> writeXlsxFile(outFile, filtered, directionFilter)
+            ExportFormat.CSV -> writeCsvFile(outFile, filtered)
+        }
+
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = format.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(
+                Intent.EXTRA_SUBJECT,
+                "Rekap Shift ${shift.shiftDate} (${shift.shiftType}) - ${directionFilter.label}"
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Bagikan / Simpan ${format.label}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        return outFile
+    }
+
+    private fun writeXlsxFile(
+        outFile: File,
+        filtered: List<TransactionWithContainers>,
+        directionFilter: ExportDirectionFilter
+    ) {
+        val sheets = mutableListOf<XlsxSheetData>()
+        when (directionFilter) {
+            ExportDirectionFilter.BOTH -> {
+                sheets.add(buildDataSheet("Semua (IN & OUT)", filtered))
+                sheets.add(buildDataSheet("Masuk (IN)", filtered.filter { it.transaction.direction == DirectionType.IN }))
+                sheets.add(buildDataSheet("Keluar (OUT)", filtered.filter { it.transaction.direction == DirectionType.OUT }))
+            }
+
+            ExportDirectionFilter.IN_ONLY -> {
+                sheets.add(buildDataSheet("Masuk (IN)", filtered))
+            }
+
+            ExportDirectionFilter.OUT_ONLY -> {
+                sheets.add(buildDataSheet("Keluar (OUT)", filtered))
+            }
+        }
+        sheets.add(buildSummarySheet(filtered))
+        SimpleXlsxWriter.writeWorkbook(outFile, sheets)
+    }
+
+    private fun buildDataSheet(name: String, list: List<TransactionWithContainers>): XlsxSheetData {
+        val headers = listOf(
+            "No", "Tanggal", "Shift", "Jam", "Arah", "Nopol",
+            "Urutan", "No_Kontainer", "Kode_ISO", "Valid_ISO",
+            "Ukuran", "Tipe", "Muatan", "Petugas", "Status_Sync", "Waktu_Capture"
+        )
+        val widths = listOf(
+            5.0, 12.0, 8.0, 7.0, 6.0, 13.0,
+            8.0, 15.0, 9.0, 12.0,
+            8.0, 8.0, 8.0, 16.0, 12.0, 24.0
+        )
+        val rows = buildFlatRows(list)
+        return XlsxSheetData(name = name, headers = headers, rows = rows, columnWidths = widths)
+    }
+
+    private fun buildSummarySheet(list: List<TransactionWithContainers>): XlsxSheetData {
+        val inContainers = list.filter { it.transaction.direction == DirectionType.IN }.flatMap { it.containers }
+        val outContainers = list.filter { it.transaction.direction == DirectionType.OUT }.flatMap { it.containers }
+        val all = inContainers + outContainers
+
+        val in20 = inContainers.count { it.sizeFeet == ContainerSize.FT_20 }
+        val in40 = inContainers.count { it.sizeFeet == ContainerSize.FT_40 }
+        val out20 = outContainers.count { it.sizeFeet == ContainerSize.FT_20 }
+        val out40 = outContainers.count { it.sizeFeet == ContainerSize.FT_40 }
+        val fl = all.count { it.loadStatus == LoadStatus.FL }
+        val mt = all.count { it.loadStatus == LoadStatus.MT }
+
+        return XlsxSheetData(
+            name = "Ringkasan",
+            headers = listOf("Metrik", "Jumlah"),
+            rows = listOf(
+                listOf("Total Truk", list.size.toString()),
+                listOf("Total Box Kontainer", all.size.toString()),
+                listOf("IN Total (Box)", inContainers.size.toString()),
+                listOf("IN 20'", in20.toString()),
+                listOf("IN 40'", in40.toString()),
+                listOf("OUT Total (Box)", outContainers.size.toString()),
+                listOf("OUT 20'", out20.toString()),
+                listOf("OUT 40'", out40.toString()),
+                listOf("Total 20'", (in20 + out20).toString()),
+                listOf("Total 40'", (in40 + out40).toString()),
+                listOf("Full (FL)", fl.toString()),
+                listOf("Empty (MT)", mt.toString())
+            ),
+            columnWidths = listOf(24.0, 12.0)
+        )
+    }
+
+    private fun writeCsvFile(outFile: File, filtered: List<TransactionWithContainers>) {
+        val headers = listOf(
+            "No", "Tanggal", "Shift", "Jam", "Arah", "Nopol",
+            "Urutan_Kontainer", "No_Kontainer", "Kode_ISO", "Valid_ISO",
+            "Ukuran", "Tipe_Kontainer", "Muatan", "Petugas", "Status_Sync", "Waktu_Capture"
+        )
+        val sb = StringBuilder()
+        sb.appendLine(headers.joinToString(","))
+        buildFlatRows(filtered).forEach { row ->
+            sb.appendLine(row.joinToString(",") { csvEscape(it) })
+        }
+        FileOutputStream(outFile).use { fos ->
+            fos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+            fos.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+        }
+    }
+
+    private fun buildFlatRows(list: List<TransactionWithContainers>): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var rowNo = 1
+        for (txWithItems in list) {
             val tx = txWithItems.transaction
             val displayTime = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
             val capturedIso = SyncApiService.formatIso8601(tx.capturedAtMillis)
             val items = txWithItems.sortedContainers
 
             if (items.isEmpty()) {
-                sb.appendLine(
+                rows.add(
                     listOf(
-                        tx.shiftDate,
-                        tx.shiftType,
-                        displayTime,
-                        tx.direction,
-                        tx.licensePlate,
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        tx.officerName,
-                        tx.syncStatus,
-                        capturedIso
-                    ).joinToString(",") { csvEscape(it) }
+                        (rowNo++).toString(), tx.shiftDate, tx.shiftType, displayTime, tx.direction,
+                        tx.licensePlate, "", "", "", "", "", "", "", tx.officerName, tx.syncStatus, capturedIso
+                    )
                 )
             } else {
                 for (item in items) {
-                    sb.appendLine(
+                    rows.add(
                         listOf(
+                            (rowNo++).toString(),
                             tx.shiftDate,
                             tx.shiftType,
                             displayTime,
@@ -72,34 +206,12 @@ class ShiftExportManager(private val context: Context) {
                             tx.officerName,
                             tx.syncStatus,
                             capturedIso
-                        ).joinToString(",") { csvEscape(it) }
+                        )
                     )
                 }
             }
         }
-
-        // Write UTF-8 with BOM so Excel on Windows opens Indonesian headers cleanly
-        FileOutputStream(csvFile).use { fos ->
-            fos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
-            fos.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-        }
-
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            csvFile
-        )
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Rekap Shift ${shift.shiftDate} (${shift.shiftType})")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(shareIntent, "Bagikan / Simpan CSV Shift").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(chooser)
-        return csvFile
+        return rows
     }
 
     private fun csvEscape(value: String): String {
