@@ -34,23 +34,66 @@ class WhatsAppShareHelper(
         return sb.toString()
     }
 
-    fun shareTransaction(txWithContainers: TransactionWithContainers) {
-        val caption = buildCaption(txWithContainers)
-        copyToClipboard(caption)
+    fun buildBatchCaption(transactions: List<TransactionWithContainers>): String {
+        if (transactions.size == 1) return buildCaption(transactions.first())
+        val ordered = transactions.sortedBy { it.transaction.displayTimeMillis }
+        val firstTx = ordered.first().transaction
+        val sb = StringBuilder()
+        sb.appendLine("*LAPORAN GERBANG (${ordered.size} TRUK)*")
+        sb.appendLine("Shift: ${firstTx.shiftDate} / ${firstTx.shiftType}")
+        sb.appendLine()
 
-        val uris = ArrayList<Uri>()
-        val truckFile = File(txWithContainers.transaction.truckPhotoPath)
-        if (truckFile.exists()) {
-            uris.add(photoStorage.getUriForFile(truckFile))
-        }
-        for (item in txWithContainers.sortedContainers) {
-            val containerFile = File(item.containerPhotoPath)
-            if (containerFile.exists()) {
-                uris.add(photoStorage.getUriForFile(containerFile))
+        ordered.forEachIndexed { txIdx, txWithContainers ->
+            val tx = txWithContainers.transaction
+            val time = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
+            sb.appendLine("${txIdx + 1}. [$time] *${tx.direction}* | *${tx.licensePlate}*")
+            txWithContainers.sortedContainers.forEach { item ->
+                val isoPart = item.isoCode?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                val checkMark = if (item.isIsoValid) "Valid" else "Cek Manual"
+                sb.appendLine(
+                    "   - *${item.containerNumber}* ($checkMark) | ${item.sizeFeet} ${item.containerType}$isoPart | ${item.loadStatus}"
+                )
             }
         }
 
-        val intent = if (uris.isEmpty()) {
+        val officers = ordered.map { it.transaction.officerName }.distinct().joinToString(", ")
+        sb.appendLine()
+        sb.append("Petugas: $officers")
+        return sb.toString()
+    }
+
+    fun shareTransaction(txWithContainers: TransactionWithContainers) {
+        shareBatchTransactions(listOf(txWithContainers))
+    }
+
+    fun shareBatchTransactions(transactions: List<TransactionWithContainers>) {
+        if (transactions.isEmpty()) return
+        val ordered = transactions.sortedBy { it.transaction.displayTimeMillis }
+        val caption = buildBatchCaption(ordered)
+        copyToClipboard(caption)
+
+        val allUris = ArrayList<Uri>()
+        for (txWithContainers in ordered) {
+            val truckFile = File(txWithContainers.transaction.truckPhotoPath)
+            if (truckFile.exists()) {
+                allUris.add(photoStorage.getUriForFile(truckFile))
+            }
+            for (item in txWithContainers.sortedContainers) {
+                val containerFile = File(item.containerPhotoPath)
+                if (containerFile.exists()) {
+                    allUris.add(photoStorage.getUriForFile(containerFile))
+                }
+            }
+        }
+
+        val truncatedPhotos = allUris.size > MAX_WHATSAPP_PHOTOS
+        val urisToSend = if (truncatedPhotos) {
+            ArrayList(allUris.take(MAX_WHATSAPP_PHOTOS))
+        } else {
+            allUris
+        }
+
+        val intent = if (urisToSend.isEmpty()) {
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, caption)
@@ -58,17 +101,18 @@ class WhatsAppShareHelper(
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = "image/jpeg"
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, urisToSend)
                 putExtra(Intent.EXTRA_TEXT, caption)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
 
-        Toast.makeText(
-            context,
-            "Caption sudah disalin ke clipboard. Tempel di WhatsApp jika diperlukan.",
-            Toast.LENGTH_LONG
-        ).show()
+        val toastMsg = if (truncatedPhotos) {
+            "Caption ${ordered.size} truk disalin ke clipboard (maks $MAX_WHATSAPP_PHOTOS foto per kirim WA)."
+        } else {
+            "Caption ${ordered.size} truk disalin ke clipboard. Tempel di grup WhatsApp jika diperlukan."
+        }
+        Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
 
         val waIntent = Intent(intent).apply { setPackage("com.whatsapp") }
         val resolvedWa = context.packageManager.resolveActivity(waIntent, 0)
@@ -84,5 +128,9 @@ class WhatsAppShareHelper(
     private fun copyToClipboard(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("ContainerGate Laporan", text))
+    }
+
+    companion object {
+        private const val MAX_WHATSAPP_PHOTOS = 30
     }
 }

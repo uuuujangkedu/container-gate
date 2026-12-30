@@ -1,9 +1,12 @@
 package com.containergate.ocr.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -38,6 +43,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -100,7 +107,7 @@ private enum class DashboardFilter(val label: String) {
     UNSYNCED("Belum Sync")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(
     session: UserSessionState,
@@ -144,6 +151,22 @@ fun DashboardScreen(
     var pendingDeleteTx by remember { mutableStateOf<TransactionWithContainers?>(null) }
     var isDeletingTx by remember { mutableStateOf(false) }
 
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedTxIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedTxIds = emptySet()
+    }
+
+    fun toggleTxSelection(txId: Long) {
+        selectedTxIds = if (txId in selectedTxIds) {
+            selectedTxIds - txId
+        } else {
+            selectedTxIds + txId
+        }
+    }
+
     val filteredTransactions = remember(transactions, searchQuery, selectedFilter) {
         val q = searchQuery.trim().lowercase()
         transactions.filter { item ->
@@ -169,113 +192,207 @@ fun DashboardScreen(
         containerColor = GateColors.PaperBg,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column(
-                        modifier = Modifier.clickable { showShiftDialog = true }
-                    ) {
+            if (isSelectionMode) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                isSelectionMode = false
+                                selectedTxIds = emptySet()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Batal pilih",
+                                tint = Color.White
+                            )
+                        }
+                    },
+                    title = {
                         Text(
-                            text = "ContainerGate OCR",
+                            text = "${selectedTxIds.size} dipilih untuk WA",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 17.sp
                         )
-                        val shiftSubtitle = activeShift?.let {
-                            "Shift ${it.shiftType} | ${it.shiftDate} | ${it.officerName}"
-                        } ?: "Menyiapkan shift..."
-                        Text(
-                            text = shiftSubtitle,
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (session.isAuthenticated) {
-                                repository.triggerSyncNow()
-                                Toast.makeText(context, "Sinkronisasi ke server dijalankan...", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Mode offline aktif. Masuk di Pengaturan untuk sinkronisasi.", Toast.LENGTH_SHORT).show()
+                    },
+                    actions = {
+                        val allFilteredIds = filteredTransactions.map { it.transaction.id }.toSet()
+                        val allSelected = allFilteredIds.isNotEmpty() && allFilteredIds.all { it in selectedTxIds }
+                        TextButton(
+                            onClick = {
+                                selectedTxIds = if (allSelected) {
+                                    emptySet()
+                                } else {
+                                    allFilteredIds
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = if (allSelected) "Batal Semua" else "Pilih Semua",
+                                color = Color(0xFFFDBA74),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = GateColors.HarborNavy,
+                        titleContentColor = Color.White
+                    )
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Column(
+                            modifier = Modifier.clickable { showShiftDialog = true }
+                        ) {
+                            Text(
+                                text = "ContainerGate OCR",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val shiftSubtitle = activeShift?.let {
+                                "Shift ${it.shiftType} | ${it.shiftDate} | ${it.officerName}"
+                            } ?: "Menyiapkan shift..."
+                            Text(
+                                text = shiftSubtitle,
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    actions = {
+                        if (transactions.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    isSelectionMode = true
+                                    selectedTxIds = emptySet()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Checklist,
+                                    contentDescription = "Pilih beberapa transaksi untuk kirim WhatsApp",
+                                    tint = Color.White
+                                )
                             }
                         }
-                    ) {
-                        val icon = when {
-                            !session.isAuthenticated -> Icons.Default.CloudOff
-                            pendingSyncCount > 0 -> Icons.Default.CloudSync
-                            else -> Icons.Default.CloudDone
-                        }
-                        val tint = when {
-                            !session.isAuthenticated -> Color(0xFFFCD34D)
-                            pendingSyncCount > 0 -> Color(0xFFFDBA74)
-                            else -> Color(0xFF6EE7B7)
-                        }
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = "Sinkronisasi server",
-                            tint = tint
-                        )
-                    }
 
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Pengaturan server dan akun",
-                            tint = Color.White
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = GateColors.HarborNavy,
-                    titleContentColor = Color.White
+                        IconButton(
+                            onClick = {
+                                if (session.isAuthenticated) {
+                                    repository.triggerSyncNow()
+                                    Toast.makeText(context, "Sinkronisasi ke server dijalankan...", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Mode offline aktif. Masuk di Pengaturan untuk sinkronisasi.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) {
+                            val icon = when {
+                                !session.isAuthenticated -> Icons.Default.CloudOff
+                                pendingSyncCount > 0 -> Icons.Default.CloudSync
+                                else -> Icons.Default.CloudDone
+                            }
+                            val tint = when {
+                                !session.isAuthenticated -> Color(0xFFFCD34D)
+                                pendingSyncCount > 0 -> Color(0xFFFDBA74)
+                                else -> Color(0xFF6EE7B7)
+                            }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = "Sinkronisasi server",
+                                tint = tint
+                            )
+                        }
+
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Pengaturan server dan akun",
+                                tint = Color.White
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = GateColors.HarborNavy,
+                        titleContentColor = Color.White
+                    )
                 )
-            )
+            }
         },
         floatingActionButton = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (isSelectionMode) {
                 ExtendedFloatingActionButton(
-                    onClick = { onStartScan(DirectionType.IN) },
-                    containerColor = GateColors.EmeraldText,
+                    onClick = {
+                        val selectedItems = transactions.filter { it.transaction.id in selectedTxIds }
+                        if (selectedItems.isEmpty()) {
+                            Toast.makeText(context, "Pilih minimal 1 transaksi terlebih dahulu.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            whatsAppShareHelper.shareBatchTransactions(selectedItems)
+                            isSelectionMode = false
+                            selectedTxIds = emptySet()
+                        }
+                    },
+                    containerColor = if (selectedTxIds.isNotEmpty()) GateColors.EmeraldText else GateColors.InkSecondary,
                     contentColor = Color.White,
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.AddAPhoto,
+                            imageVector = Icons.Default.Share,
                             contentDescription = null
                         )
                     },
                     text = {
                         Text(
-                            text = "SCAN IN",
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
+                            text = "Kirim WA (${selectedTxIds.size})",
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 )
-                ExtendedFloatingActionButton(
-                    onClick = { onStartScan(DirectionType.OUT) },
-                    containerColor = GateColors.CobaltText,
-                    contentColor = Color.White,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.AddAPhoto,
-                            contentDescription = null
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "SCAN OUT",
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
-                        )
-                    }
-                )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExtendedFloatingActionButton(
+                        onClick = { onStartScan(DirectionType.IN) },
+                        containerColor = GateColors.EmeraldText,
+                        contentColor = Color.White,
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.AddAPhoto,
+                                contentDescription = null
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "SCAN IN",
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                    )
+                    ExtendedFloatingActionButton(
+                        onClick = { onStartScan(DirectionType.OUT) },
+                        containerColor = GateColors.CobaltText,
+                        contentColor = Color.White,
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.AddAPhoto,
+                                contentDescription = null
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "SCAN OUT",
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -475,11 +592,21 @@ fun DashboardScreen(
                 }
             } else {
                 items(filteredTransactions, key = { it.transaction.id }) { item ->
+                    val txId = item.transaction.id
                     TransactionCard(
                         txWithContainers = item,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = txId in selectedTxIds,
+                        onToggleSelect = { toggleTxSelection(txId) },
+                        onLongPress = {
+                            if (!isSelectionMode) {
+                                isSelectionMode = true
+                                selectedTxIds = setOf(txId)
+                            }
+                        },
                         onPhotoClick = { req -> zoomPhoto = req },
                         onWhatsAppClick = { whatsAppShareHelper.shareTransaction(item) },
-                        onEditClick = { onEditTransaction(item.transaction.id) },
+                        onEditClick = { onEditTransaction(txId) },
                         onDeleteClick = { pendingDeleteTx = item }
                     )
                 }
@@ -692,9 +819,14 @@ private fun StatPill(label: String, value: String, valueColor: Color) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TransactionCard(
     txWithContainers: TransactionWithContainers,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onLongPress: () -> Unit,
     onPhotoClick: (ZoomPhotoRequest) -> Unit,
     onWhatsAppClick: () -> Unit,
     onEditClick: () -> Unit,
@@ -721,9 +853,20 @@ private fun TransactionCard(
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
-        border = BorderStroke(1.dp, GateColors.BorderSlate),
-        shape = RoundedCornerShape(12.dp)
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) Color(0xFFF0F5FA) else GateColors.CardSurface
+        ),
+        border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) GateColors.HarborNavy else GateColors.BorderSlate
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.combinedClickable(
+            onClick = {
+                if (isSelectionMode) onToggleSelect()
+            },
+            onLongClick = onLongPress
+        )
     ) {
         Column(
             modifier = Modifier
@@ -740,6 +883,14 @@ private fun TransactionCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleSelect() },
+                            colors = CheckboxDefaults.colors(checkedColor = GateColors.HarborNavy),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     Text(
                         text = SyncApiService.formatDisplayTime(tx.displayTimeMillis),
                         fontFamily = FontFamily.Monospace,
