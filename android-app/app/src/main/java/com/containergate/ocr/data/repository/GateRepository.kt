@@ -203,6 +203,7 @@ class GateRepository(
                 officerName = login.name,
                 userRole = login.role
             )
+            dao.updateActiveShiftOfficerName(login.name)
             triggerSyncNow()
         }
         return result
@@ -234,12 +235,15 @@ class GateRepository(
                 officerName = updated.name,
                 userRole = updated.role
             )
+            dao.updateActiveShiftOfficerName(updated.name)
         }
         return result
     }
 
-    fun enableOfflineMode(officerName: String, serverUrl: String) {
-        sessionPreferences.enableOfflineMode(officerName, serverUrl)
+    suspend fun enableOfflineMode(officerName: String, serverUrl: String) {
+        val cleanName = officerName.trim().ifBlank { "Petugas Gerbang" }
+        sessionPreferences.enableOfflineMode(cleanName, serverUrl)
+        dao.updateActiveShiftOfficerName(cleanName)
     }
 
     fun logout() {

@@ -30,6 +30,9 @@ interface GateDao {
     @Query("UPDATE shift_sessions SET isActive = 1, officerName = :officerName WHERE id = :shiftId")
     suspend fun activateShift(shiftId: Long, officerName: String)
 
+    @Query("UPDATE shift_sessions SET officerName = :officerName WHERE isActive = 1")
+    suspend fun updateActiveShiftOfficerName(officerName: String)
+
     // Transactions
     @Transaction
     @Query("SELECT * FROM gate_transactions WHERE shiftSessionId = :shiftId ORDER BY displayTimeMillis DESC, id DESC")

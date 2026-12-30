@@ -256,8 +256,9 @@ fun DashboardScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val displayOfficer = session.officerName.ifBlank { activeShift?.officerName.orEmpty() }
                             val shiftSubtitle = activeShift?.let {
-                                "${GateRepository.shiftLabel(it.shiftType)} | ${it.shiftDate} | ${it.officerName}"
+                                "${GateRepository.shiftLabel(it.shiftType)} | ${it.shiftDate} | $displayOfficer"
                             } ?: "Menyiapkan shift..."
                             Text(
                                 text = shiftSubtitle,
@@ -615,7 +616,9 @@ fun DashboardScreen(
 
     if (showShiftDialog && activeShift != null) {
         SwitchShiftDialog(
-            current = activeShift!!,
+            current = activeShift!!.copy(
+                officerName = session.officerName.ifBlank { activeShift!!.officerName }
+            ),
             onDismiss = { showShiftDialog = false },
             onSave = { date, type, officer ->
                 scope.launch {
