@@ -32,7 +32,9 @@ data class ContainerDraft(
     val loadStatus: String = "FL",
     val isIsoValid: Boolean = false,
     val containerPhotoPath: String = "",
-    val remoteRecordId: String? = null
+    val remoteRecordId: String? = null,
+    val rawOcrContainer: String? = null,
+    val rawOcrIso: String? = null
 )
 
 class GateRepository(
@@ -56,6 +58,15 @@ class GateRepository(
 
     suspend fun getTransactionsForExport(shiftId: Long): List<TransactionWithContainers> =
         dao.getTransactionsForExport(shiftId)
+
+    suspend fun getKnownFleetPlates(): Set<String> =
+        dao.getRecentVerifiedPlates().toSet()
+
+    suspend fun getLearnedContainerPrefixes(): Set<String> =
+        dao.getRecentVerifiedContainers()
+            .filter { it.length >= 4 }
+            .map { it.substring(0, 4).uppercase() }
+            .toSet()
 
     suspend fun ensureActiveShift(): ShiftSessionEntity {
         val current = dao.getActiveShift()
@@ -92,6 +103,7 @@ class GateRepository(
         existingClientTxId: String?,
         existingRemoteId: String?,
         existingCapturedAtMillis: Long?,
+        rawOcrPlate: String? = null,
         licensePlate: String,
         direction: String,
         displayTimeMillis: Long,
@@ -116,7 +128,8 @@ class GateRepository(
             truckPhotoPath = truckPhotoPath,
             syncStatus = SyncStatus.PENDING,
             remoteRecordId = existingRemoteId,
-            lastSyncError = null
+            lastSyncError = null,
+            rawOcrPlate = rawOcrPlate
         )
 
         val containerEntities = containers.mapIndexed { idx, draft ->
@@ -131,7 +144,9 @@ class GateRepository(
                 loadStatus = draft.loadStatus,
                 isIsoValid = draft.isIsoValid,
                 containerPhotoPath = draft.containerPhotoPath,
-                remoteRecordId = draft.remoteRecordId
+                remoteRecordId = draft.remoteRecordId,
+                rawOcrContainer = draft.rawOcrContainer,
+                rawOcrIso = draft.rawOcrIso
             )
         }
 

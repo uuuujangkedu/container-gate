@@ -20,7 +20,10 @@ object LicensePlateParser {
         "EA", "EB", "ED", "KB", "KH", "KT", "KU", "PA", "PB"
     )
 
-    fun parse(lines: List<OcrTextLine>): LicensePlateOcrResult {
+    fun parse(
+        lines: List<OcrTextLine>,
+        knownPlates: Set<String> = emptySet()
+    ): LicensePlateOcrResult {
         if (lines.isEmpty()) return LicensePlateOcrResult()
 
         val mergedRows = ContainerIsoParser.mergeHorizontalRows(lines)
@@ -38,12 +41,57 @@ object LicensePlateParser {
             evaluateTextCandidate(line.text)?.let { candidates.add(it) }
         }
 
-        val best = candidates.maxByOrNull { it.second }?.first ?: ""
+        val rawBest = candidates.maxByOrNull { it.second }?.first ?: ""
+        val adaptedBest = snapToKnownFleetPlate(rawBest, knownPlates)
         return LicensePlateOcrResult(
-            licensePlate = best,
+            licensePlate = adaptedBest,
             rawText = rawText
         )
     }
+
+    /**
+     * On-device fleet memory adaptation: if an OCR plate is within 1 visually confusable
+     * character of a recurring verified truck plate at this gate, snap to the known plate.
+     */
+    fun snapToKnownFleetPlate(candidate: String, knownPlates: Set<String>): String {
+        if (candidate.isBlank() || knownPlates.isEmpty()) return candidate
+        if (candidate in knownPlates) return candidate
+
+        var bestMatch: String? = null
+        for (known in knownPlates) {
+            if (known.length != candidate.length) continue
+            var diffCount = 0
+            var allConfusable = true
+            for (i in candidate.indices) {
+                if (candidate[i] != known[i]) {
+                    diffCount++
+                    if (diffCount > 1 || !areVisuallySimilar(candidate[i], known[i])) {
+                        allConfusable = false
+                        break
+                    }
+                }
+            }
+            if (diffCount == 1 && allConfusable) {
+                if (bestMatch != null) return candidate // Ambiguous between 2 fleet trucks, keep OCR
+                bestMatch = known
+            }
+        }
+        return bestMatch ?: candidate
+    }
+
+    private fun areVisuallySimilar(a: Char, b: Char): Boolean {
+        val pair = setOf(a, b)
+        return pair in VISUALLY_SIMILAR_PAIRS
+    }
+
+    private val VISUALLY_SIMILAR_PAIRS = setOf(
+        setOf('0', '8'), setOf('0', '6'), setOf('0', 'D'), setOf('0', 'O'),
+        setOf('1', '7'), setOf('1', 'I'), setOf('1', 'L'),
+        setOf('3', '8'), setOf('4', '9'), setOf('5', '6'), setOf('5', 'S'),
+        setOf('6', '8'), setOf('8', 'B'), setOf('2', 'Z'),
+        setOf('C', 'G'), setOf('U', 'V'), setOf('E', 'F'), setOf('P', 'R'),
+        setOf('M', 'N'), setOf('K', 'X'), setOf('W', 'V')
+    )
 
     fun evaluateTextCandidate(rawLine: String): Pair<String, Int>? {
         val cleanedTokens = rawLine.uppercase()

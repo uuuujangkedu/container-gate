@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
                     AppScreen.Camera -> {
                         CameraCaptureScreen(
+                            repository = container.repository,
                             photoStorage = container.photoStorage,
                             ocrProcessor = container.ocrProcessor,
                             onCancel = { currentScreen = AppScreen.Dashboard },

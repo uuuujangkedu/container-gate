@@ -86,7 +86,8 @@ data class GateTransactionEntity(
     val truckPhotoPath: String,
     val syncStatus: String = SyncStatus.PENDING,
     val remoteRecordId: String? = null,
-    val lastSyncError: String? = null
+    val lastSyncError: String? = null,
+    val rawOcrPlate: String? = null
 )
 
 @Entity(
@@ -116,7 +117,9 @@ data class ContainerItemEntity(
     val loadStatus: String,
     val isIsoValid: Boolean,
     val containerPhotoPath: String,
-    val remoteRecordId: String? = null
+    val remoteRecordId: String? = null,
+    val rawOcrContainer: String? = null,
+    val rawOcrIso: String? = null
 )
 
 data class TransactionWithContainers(

@@ -13,8 +13,8 @@ android {
         applicationId = "com.containergate.ocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8.0-staging"
+        versionCode = 10
+        versionName = "2.0.0-staging"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -44,6 +44,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    androidResources {
+        noCompress += "tflite"
     }
 
     packaging {
@@ -80,6 +84,9 @@ dependencies {
 
     // ML Kit Text Recognition (Bundled offline model)
     implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    // Google LiteRT (TensorFlow Lite) for on-device YOLO plate/container detection
+    implementation("com.google.ai.edge.litert:litert:1.1.2")
 
     // Room DB + KSP
     val roomVersion = "2.7.0-alpha13"

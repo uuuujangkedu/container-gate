@@ -89,6 +89,11 @@ class SyncApiService {
             .addFormDataPart("direction", tx.direction)
             .addFormDataPart("captured_at", formatIso8601(tx.capturedAtMillis))
             .addFormDataPart("display_time", formatDisplayTime(tx.displayTimeMillis))
+            .addFormDataPart("raw_ocr_plate", tx.rawOcrPlate.orEmpty())
+            .addFormDataPart(
+                "was_plate_corrected",
+                (!tx.rawOcrPlate.isNullOrBlank() && tx.rawOcrPlate != tx.licensePlate).toString()
+            )
 
         val photoFile = File(tx.truckPhotoPath)
         if (photoFile.exists() && photoFile.length() > 0) {
@@ -147,6 +152,15 @@ class SyncApiService {
             .addFormDataPart("container_type", item.containerType)
             .addFormDataPart("load_status", item.loadStatus)
             .addFormDataPart("is_iso_valid", item.isIsoValid.toString())
+            .addFormDataPart("raw_ocr_container", item.rawOcrContainer.orEmpty())
+            .addFormDataPart("raw_ocr_iso", item.rawOcrIso.orEmpty())
+            .addFormDataPart(
+                "was_container_corrected",
+                (
+                    (!item.rawOcrContainer.isNullOrBlank() && item.rawOcrContainer != item.containerNumber) ||
+                        (!item.rawOcrIso.isNullOrBlank() && item.rawOcrIso != item.isoCode.orEmpty())
+                    ).toString()
+            )
 
         val photoFile = File(item.containerPhotoPath)
         if (photoFile.exists() && photoFile.length() > 0) {

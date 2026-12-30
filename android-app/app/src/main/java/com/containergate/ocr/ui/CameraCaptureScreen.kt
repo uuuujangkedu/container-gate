@@ -75,6 +75,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.containergate.ocr.data.repository.GateRepository
 import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.ocr.ContainerOcrResult
 import com.containergate.ocr.ocr.LicensePlateOcrResult
@@ -96,6 +97,7 @@ data class CaptureBundleResult(
 )
 
 private enum class CaptureSlot(val shortLabel: String, val fullLabel: String, val filePrefix: String) {
+    AUTO("Auto AI", "Mode Auto AI (Foto Bebas)", "gate"),
     TRUCK("Truk", "Foto Truk & Nopol", "truck"),
     CONTAINER_1("Kont. 1", "Foto Kontainer 1", "ctr1"),
     CONTAINER_2("Kont. 2", "Foto Kontainer 2 (Combo)", "ctr2")
@@ -103,6 +105,7 @@ private enum class CaptureSlot(val shortLabel: String, val fullLabel: String, va
 
 @Composable
 fun CameraCaptureScreen(
+    repository: GateRepository,
     photoStorage: PrivatePhotoStorage,
     ocrProcessor: OcrProcessor,
     onCancel: () -> Unit,
@@ -131,7 +134,8 @@ fun CameraCaptureScreen(
         }
     }
 
-    var activeSlot by remember { mutableStateOf(CaptureSlot.TRUCK) }
+    var activeSlot by remember { mutableStateOf(CaptureSlot.AUTO) }
+    var autoFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var truckFile by remember { mutableStateOf<File?>(null) }
     var container1File by remember { mutableStateOf<File?>(null) }
     var container2File by remember { mutableStateOf<File?>(null) }
@@ -146,6 +150,7 @@ fun CameraCaptureScreen(
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
 
     fun getFileForSlot(slot: CaptureSlot): File? = when (slot) {
+        CaptureSlot.AUTO -> null
         CaptureSlot.TRUCK -> truckFile
         CaptureSlot.CONTAINER_1 -> container1File
         CaptureSlot.CONTAINER_2 -> container2File
@@ -153,6 +158,11 @@ fun CameraCaptureScreen(
 
     fun assignFileToSlot(slot: CaptureSlot, file: File?) {
         when (slot) {
+            CaptureSlot.AUTO -> {
+                if (file != null && autoFiles.none { it.absolutePath == file.absolutePath }) {
+                    autoFiles = (autoFiles + file).take(3)
+                }
+            }
             CaptureSlot.TRUCK -> truckFile = file
             CaptureSlot.CONTAINER_1 -> container1File = file
             CaptureSlot.CONTAINER_2 -> container2File = file
@@ -165,12 +175,13 @@ fun CameraCaptureScreen(
         previewFile = null
     }
 
-    val capturedCount = listOfNotNull(truckFile, container1File, container2File).size
+    val capturedCount = autoFiles.size + listOfNotNull(truckFile, container1File, container2File).size
 
     BackHandler(enabled = !isProcessingOcr) {
         val currentPreview = previewFile
         if (currentPreview != null) {
-            val isAlreadySaved = getFileForSlot(activeSlot)?.absolutePath == currentPreview.absolutePath
+            val isAlreadySaved = (activeSlot == CaptureSlot.AUTO && autoFiles.any { it.absolutePath == currentPreview.absolutePath }) ||
+                getFileForSlot(activeSlot)?.absolutePath == currentPreview.absolutePath
             if (!isAlreadySaved) {
                 photoStorage.deletePhotoIfExists(currentPreview.absolutePath)
             }
@@ -181,24 +192,55 @@ fun CameraCaptureScreen(
     }
 
     fun finishAndRunOcr(includeActivePreview: Boolean = false) {
-        val tFile = if (includeActivePreview && activeSlot == CaptureSlot.TRUCK) previewFile else truckFile
-        val c1File = if (includeActivePreview && activeSlot == CaptureSlot.CONTAINER_1) previewFile else container1File
-        val c2File = if (includeActivePreview && activeSlot == CaptureSlot.CONTAINER_2) previewFile else container2File
-
         isProcessingOcr = true
         scope.launch {
+            val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
+            val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
+
+            val collectedAuto = buildList {
+                addAll(autoFiles)
+                if (includeActivePreview && activeSlot == CaptureSlot.AUTO && previewFile != null) {
+                    if (none { it.absolutePath == previewFile!!.absolutePath }) add(previewFile!!)
+                }
+            }
+            val tFile = if (includeActivePreview && activeSlot == CaptureSlot.TRUCK) previewFile else truckFile
+            val c1File = if (includeActivePreview && activeSlot == CaptureSlot.CONTAINER_1) previewFile else container1File
+            val c2File = if (includeActivePreview && activeSlot == CaptureSlot.CONTAINER_2) previewFile else container2File
+
+            if (collectedAuto.isNotEmpty() && tFile == null && c1File == null && c2File == null) {
+                // Full ML Auto-Classification: Truk vs Kontainer 1 vs Kontainer 2 assigned automatically
+                val classified = ocrProcessor.classifyAndScanPhotos(
+                    photos = collectedAuto,
+                    knownPlates = knownPlates,
+                    learnedPrefixes = learnedPrefixes
+                )
+                isProcessingOcr = false
+                onCaptureComplete(
+                    CaptureBundleResult(
+                        truckPhotoPath = classified.truckPhotoPath,
+                        container1PhotoPath = classified.container1PhotoPath,
+                        container2PhotoPath = classified.container2PhotoPath,
+                        plateOcr = classified.plateOcr,
+                        container1Ocr = classified.container1Ocr,
+                        container2Ocr = classified.container2Ocr
+                    )
+                )
+                return@launch
+            }
+
+            // Explicit slot mode (still boosted by contrast preprocessing, ISO Beam Search, Fleet Memory & LiteRT)
             val plateRes = if (tFile != null && tFile.exists()) {
-                runCatching { ocrProcessor.scanLicensePlate(tFile) }.getOrDefault(LicensePlateOcrResult())
+                runCatching { ocrProcessor.scanLicensePlate(tFile, knownPlates) }.getOrDefault(LicensePlateOcrResult())
             } else {
                 LicensePlateOcrResult()
             }
             val c1Res = if (c1File != null && c1File.exists()) {
-                runCatching { ocrProcessor.scanContainer(c1File) }.getOrDefault(ContainerOcrResult())
+                runCatching { ocrProcessor.scanContainer(c1File, learnedPrefixes) }.getOrDefault(ContainerOcrResult())
             } else {
                 ContainerOcrResult()
             }
             val c2Res = if (c2File != null && c2File.exists()) {
-                runCatching { ocrProcessor.scanContainer(c2File) }.getOrDefault(ContainerOcrResult())
+                runCatching { ocrProcessor.scanContainer(c2File, learnedPrefixes) }.getOrDefault(ContainerOcrResult())
             } else {
                 null
             }
@@ -268,6 +310,7 @@ fun CameraCaptureScreen(
 
                 SlotSelectorRow(
                     activeSlot = activeSlot,
+                    autoCount = autoFiles.size,
                     hasTruck = truckFile != null,
                     hasContainer1 = container1File != null,
                     hasContainer2 = container2File != null,
@@ -433,7 +476,11 @@ fun CameraCaptureScreen(
                     }
 
                     Text(
-                        text = activeSlot.fullLabel,
+                        text = if (activeSlot == CaptureSlot.AUTO) {
+                            "Auto AI (${autoFiles.size}/3 foto) - Jepret bebas"
+                        } else {
+                            activeSlot.fullLabel
+                        },
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -457,6 +504,7 @@ fun CameraCaptureScreen(
 
                 SlotSelectorRow(
                     activeSlot = activeSlot,
+                    autoCount = autoFiles.size,
                     hasTruck = truckFile != null,
                     hasContainer1 = container1File != null,
                     hasContainer2 = container2File != null,
@@ -671,68 +719,96 @@ fun CameraCaptureScreen(
                     Text("Ulangi", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
 
-                // Offer optional + Kont. 2 whenever Kont. 1 is already captured/previewed and Kont. 2 is still empty
-                if (willHaveC1 && !willHaveC2) {
-                    OutlinedButton(
-                        onClick = {
-                            commitPreviewToActiveSlot()
-                            activeSlot = CaptureSlot.CONTAINER_2
-                        },
-                        border = BorderStroke(1.dp, Color(0xFFFDBA74)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDBA74)),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                // Auto AI mode: allow snapping up to 3 photos in any order without picking Truck vs Container
+                if (activeSlot == CaptureSlot.AUTO) {
+                    val totalAutoAfterCommit = (autoFiles.size + 1).coerceAtMost(3)
+                    if (totalAutoAfterCommit < 3) {
+                        OutlinedButton(
+                            onClick = { commitPreviewToActiveSlot() },
+                            border = BorderStroke(1.dp, Color(0xFFFDBA74)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDBA74)),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(50.dp)
+                        ) {
+                            Text("+ Foto ${totalAutoAfterCommit + 1}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    Button(
+                        onClick = { finishAndRunOcr(includeActivePreview = true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1.35f)
                             .height(50.dp)
                     ) {
-                        Text("+ Kont. 2", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("AI OCR ($totalAutoAfterCommit)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
-                }
-
-                // Smart primary next action based on whichever core photo is still missing
-                when {
-                    !willHaveC1 -> {
-                        Button(
+                } else {
+                    // Offer optional + Kont. 2 whenever Kont. 1 is already captured/previewed and Kont. 2 is still empty
+                    if (willHaveC1 && !willHaveC2) {
+                        OutlinedButton(
                             onClick = {
                                 commitPreviewToActiveSlot()
-                                activeSlot = CaptureSlot.CONTAINER_1
+                                activeSlot = CaptureSlot.CONTAINER_2
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFDBA74)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDBA74)),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
-                                .weight(1.35f)
+                                .weight(1.1f)
                                 .height(50.dp)
                         ) {
-                            Text("Foto Kontainer", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("+ Kont. 2", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
-                    !willHaveTruck -> {
-                        Button(
-                            onClick = {
-                                commitPreviewToActiveSlot()
-                                activeSlot = CaptureSlot.TRUCK
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .weight(1.35f)
-                                .height(50.dp)
-                        ) {
-                            Text("Foto Truk", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    // Smart primary next action based on whichever core photo is still missing
+                    when {
+                        !willHaveC1 -> {
+                            Button(
+                                onClick = {
+                                    commitPreviewToActiveSlot()
+                                    activeSlot = CaptureSlot.CONTAINER_1
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(50.dp)
+                            ) {
+                                Text("Foto Kontainer", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
                         }
-                    }
 
-                    else -> {
-                        Button(
-                            onClick = { finishAndRunOcr(includeActivePreview = true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .weight(1.35f)
-                                .height(50.dp)
-                        ) {
-                            Text("Lanjut & OCR", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        !willHaveTruck -> {
+                            Button(
+                                onClick = {
+                                    commitPreviewToActiveSlot()
+                                    activeSlot = CaptureSlot.TRUCK
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(50.dp)
+                            ) {
+                                Text("Foto Truk", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+
+                        else -> {
+                            Button(
+                                onClick = { finishAndRunOcr(includeActivePreview = true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(50.dp)
+                            ) {
+                                Text("Lanjut & OCR", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
                         }
                     }
                 }
@@ -766,6 +842,7 @@ fun CameraCaptureScreen(
 @Composable
 private fun SlotSelectorRow(
     activeSlot: CaptureSlot,
+    autoCount: Int,
     hasTruck: Boolean,
     hasContainer1: Boolean,
     hasContainer2: Boolean,
@@ -773,11 +850,12 @@ private fun SlotSelectorRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         CaptureSlot.entries.forEach { slot ->
             val selected = activeSlot == slot
             val captured = when (slot) {
+                CaptureSlot.AUTO -> autoCount > 0
                 CaptureSlot.TRUCK -> hasTruck
                 CaptureSlot.CONTAINER_1 -> hasContainer1
                 CaptureSlot.CONTAINER_2 -> hasContainer2
@@ -787,6 +865,11 @@ private fun SlotSelectorRow(
                 captured -> GateColors.EmeraldText.copy(alpha = 0.85f)
                 else -> Color.White.copy(alpha = 0.16f)
             }
+            val labelText = if (slot == CaptureSlot.AUTO && autoCount > 0) {
+                "Auto ($autoCount)"
+            } else {
+                slot.shortLabel
+            }
             Button(
                 onClick = { onSelectSlot(slot) },
                 shape = RoundedCornerShape(20.dp),
@@ -794,22 +877,22 @@ private fun SlotSelectorRow(
                     containerColor = bg,
                     contentColor = Color.White
                 ),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(34.dp)
             ) {
-                if (captured) {
+                if (captured && slot != CaptureSlot.AUTO) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = null,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                 }
                 Text(
-                    text = slot.shortLabel,
-                    fontSize = 12.sp,
+                    text = labelText,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )

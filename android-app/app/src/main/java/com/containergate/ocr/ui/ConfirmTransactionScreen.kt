@@ -132,6 +132,12 @@ fun ConfirmTransactionScreen(
                 ?: "").uppercase().replace(Regex("\\s+"), "")
         )
     }
+    var rawOcrPlate by remember {
+        mutableStateOf(
+            existing?.transaction?.rawOcrPlate
+                ?: capture?.plateOcr?.licensePlate?.takeIf { it.isNotBlank() }
+        )
+    }
     var truckPhotoPath by remember {
         mutableStateOf(
             existing?.transaction?.truckPhotoPath
@@ -157,7 +163,9 @@ fun ConfirmTransactionScreen(
                             loadStatus = c.loadStatus,
                             isIsoValid = c.isIsoValid,
                             containerPhotoPath = c.containerPhotoPath,
-                            remoteRecordId = c.remoteRecordId
+                            remoteRecordId = c.remoteRecordId,
+                            rawOcrContainer = c.rawOcrContainer,
+                            rawOcrIso = c.rawOcrIso
                         )
                     )
                 }
@@ -170,7 +178,9 @@ fun ConfirmTransactionScreen(
                         containerType = capture.container1Ocr.containerType,
                         loadStatus = LoadStatus.FL,
                         isIsoValid = capture.container1Ocr.isIsoValid,
-                        containerPhotoPath = capture.container1PhotoPath
+                        containerPhotoPath = capture.container1PhotoPath,
+                        rawOcrContainer = capture.container1Ocr.containerNumber.takeIf { it.isNotBlank() },
+                        rawOcrIso = capture.container1Ocr.isoCode?.takeIf { it.isNotBlank() }
                     )
                 )
                 if (capture.container2PhotoPath != null || capture.container2Ocr != null) {
@@ -183,7 +193,9 @@ fun ConfirmTransactionScreen(
                             containerType = c2?.containerType ?: ContainerType.DRY,
                             loadStatus = LoadStatus.FL,
                             isIsoValid = c2?.isIsoValid ?: false,
-                            containerPhotoPath = capture.container2PhotoPath.orEmpty()
+                            containerPhotoPath = capture.container2PhotoPath.orEmpty(),
+                            rawOcrContainer = c2?.containerNumber?.takeIf { it.isNotBlank() },
+                            rawOcrIso = c2?.isoCode?.takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -222,9 +234,11 @@ fun ConfirmTransactionScreen(
             when (target) {
                 GalleryTarget.Truck -> {
                     truckPhotoPath = file.absolutePath
-                    val ocrRes = runCatching { ocrProcessor.scanLicensePlate(file) }.getOrNull()
+                    val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
+                    val ocrRes = runCatching { ocrProcessor.scanLicensePlate(file, knownPlates) }.getOrNull()
                     if (!ocrRes?.licensePlate.isNullOrBlank()) {
                         licensePlate = ocrRes!!.licensePlate
+                        rawOcrPlate = ocrRes.licensePlate
                         Toast.makeText(context, "Nopol terbaca: ${ocrRes.licensePlate}", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(context, "Foto truk diperbarui dari galeri.", Toast.LENGTH_SHORT).show()
@@ -235,7 +249,8 @@ fun ConfirmTransactionScreen(
                     val idx = target.index
                     if (idx in containerDrafts.indices) {
                         val current = containerDrafts[idx]
-                        val ocrRes = runCatching { ocrProcessor.scanContainer(file) }.getOrNull()
+                        val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
+                        val ocrRes = runCatching { ocrProcessor.scanContainer(file, learnedPrefixes) }.getOrNull()
                         containerDrafts[idx] = current.copy(
                             containerPhotoPath = file.absolutePath,
                             containerNumber = ocrRes?.containerNumber?.ifBlank { current.containerNumber }
@@ -247,7 +262,9 @@ fun ConfirmTransactionScreen(
                                 ocrRes!!.isIsoValid
                             } else {
                                 current.isIsoValid
-                            }
+                            },
+                            rawOcrContainer = ocrRes?.containerNumber?.takeIf { it.isNotBlank() } ?: current.rawOcrContainer,
+                            rawOcrIso = ocrRes?.isoCode?.takeIf { it.isNotBlank() } ?: current.rawOcrIso
                         )
                         val msg = if (!ocrRes?.containerNumber.isNullOrBlank()) {
                             "Kontainer ${idx + 1} terbaca: ${ocrRes!!.containerNumber}"
@@ -292,6 +309,7 @@ fun ConfirmTransactionScreen(
                 existingClientTxId = existing?.transaction?.clientTxId,
                 existingRemoteId = existing?.transaction?.remoteRecordId,
                 existingCapturedAtMillis = existing?.transaction?.capturedAtMillis,
+                rawOcrPlate = rawOcrPlate,
                 licensePlate = licensePlate.uppercase().replace(Regex("\\s+"), ""),
                 direction = direction,
                 displayTimeMillis = displayTimeMillis,

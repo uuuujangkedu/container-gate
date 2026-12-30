@@ -87,6 +87,13 @@ interface GateDao {
     @Query("UPDATE container_items SET remoteRecordId = :remoteId WHERE id = :itemId")
     suspend fun updateContainerRemoteId(itemId: Long, remoteId: String)
 
+    // On-device Fleet & Prefix Memory for ML adaptation
+    @Query("SELECT DISTINCT licensePlate FROM gate_transactions WHERE licensePlate != '' ORDER BY id DESC LIMIT :limit")
+    suspend fun getRecentVerifiedPlates(limit: Int = 300): List<String>
+
+    @Query("SELECT DISTINCT containerNumber FROM container_items WHERE containerNumber != '' ORDER BY id DESC LIMIT :limit")
+    suspend fun getRecentVerifiedContainers(limit: Int = 300): List<String>
+
     @Transaction
     suspend fun saveTransactionWithContainers(
         tx: GateTransactionEntity,

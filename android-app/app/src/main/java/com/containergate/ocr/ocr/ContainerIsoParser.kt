@@ -10,6 +10,57 @@ object ContainerIsoParser {
     private val STANDARD_CONTAINER_REGEX = Regex("""[A-Z0-9]{4}\s*[A-Z0-9]{6,7}""")
     private val ALPHANUM_ONLY = Regex("""[^A-Z0-9]""")
 
+    /**
+     * Common global & Indonesian maritime BIC container owner prefixes used as prior weights
+     * during probabilistic ISO 6346 beam search repair.
+     */
+    private val KNOWN_BIC_PREFIXES: Set<String> = setOf(
+        "MSCU", "MSMU", "MEDU", "CMAU", "CGMU", "ECMU", "EGSU", "EGHU", "EISU", "EMCU",
+        "HLXU", "HLCU", "OOCU", "OOLU", "MRKU", "MSKU", "MAEU", "PONU", "SUDU", "TCNU",
+        "TGHU", "TEMU", "TRHU", "TRLU", "CAIU", "CAXU", "GESU", "FSCU", "SEGU", "UETU",
+        "WHLU", "YMLU", "ZIMU", "SPIL", "SPNU", "MRLU", "TLLU", "BMOU", "APHU", "NYKU",
+        "MOLU", "KKFU", "ONEU", "CSNU", "CBHU", "CCLU", "COSU", "BEAU", "FCIU", "HDMU",
+        "HMMU", "SKLU", "KMTU", "SITU", "SITV", "TGBU", "WHSU", "MAGU", "DRYU", "RFCU",
+        "CRSU", "CRXU", "GLDU", "IPXU", "TCLU", "TEXU", "TTNU", "GCXU", "FFAU", "XINU"
+    )
+
+    // Visually confusable substitutions in container stencil fonts: char -> list of (replacement, cost)
+    private val LETTER_CONFUSIONS: Map<Char, List<Pair<Char, Int>>> = mapOf(
+        'O' to listOf('D' to 1, 'Q' to 1, 'C' to 2, 'G' to 2, 'U' to 2),
+        'D' to listOf('O' to 1, 'B' to 2),
+        'Q' to listOf('O' to 1, 'G' to 2),
+        'C' to listOf('G' to 1, 'O' to 2),
+        'G' to listOf('C' to 1, 'S' to 2, 'O' to 2),
+        'I' to listOf('L' to 1, 'T' to 2, 'J' to 2),
+        'L' to listOf('I' to 1, 'U' to 2),
+        'U' to listOf('V' to 1, 'O' to 2, 'J' to 2),
+        'V' to listOf('U' to 1, 'Y' to 2),
+        'B' to listOf('E' to 2, 'R' to 2, 'P' to 2, 'D' to 2),
+        'E' to listOf('F' to 1, 'B' to 2),
+        'F' to listOf('E' to 1, 'P' to 2),
+        'P' to listOf('R' to 1, 'F' to 2, 'B' to 2),
+        'R' to listOf('P' to 1, 'K' to 2, 'B' to 2),
+        'M' to listOf('N' to 1, 'H' to 2, 'W' to 2),
+        'N' to listOf('M' to 1, 'H' to 2),
+        'H' to listOf('N' to 2, 'M' to 2),
+        'S' to listOf('G' to 2, 'C' to 2),
+        'Z' to listOf('S' to 2, 'T' to 2),
+        'T' to listOf('I' to 2, 'Y' to 2)
+    )
+
+    private val DIGIT_CONFUSIONS: Map<Char, List<Pair<Char, Int>>> = mapOf(
+        '0' to listOf('8' to 1, '6' to 2, '9' to 2),
+        '1' to listOf('7' to 1, '4' to 2),
+        '2' to listOf('7' to 2, '3' to 2),
+        '3' to listOf('8' to 1, '5' to 2, '2' to 2),
+        '4' to listOf('9' to 2, '1' to 2),
+        '5' to listOf('6' to 1, '3' to 2, '8' to 2),
+        '6' to listOf('8' to 1, '5' to 1, '0' to 2),
+        '7' to listOf('1' to 1, '2' to 2),
+        '8' to listOf('0' to 1, '3' to 1, '6' to 1, '9' to 2),
+        '9' to listOf('4' to 2, '8' to 2, '0' to 2)
+    )
+
     private val ISO_LETTER_VALUES: Map<Char, Int> = mapOf(
         'A' to 10, 'B' to 12, 'C' to 13, 'D' to 14, 'E' to 15, 'F' to 16,
         'G' to 17, 'H' to 18, 'I' to 19, 'J' to 20, 'K' to 21,
@@ -18,7 +69,10 @@ object ContainerIsoParser {
         'V' to 34, 'W' to 35, 'X' to 36, 'Y' to 37, 'Z' to 38
     )
 
-    fun parse(lines: List<OcrTextLine>): ContainerOcrResult {
+    fun parse(
+        lines: List<OcrTextLine>,
+        learnedPrefixes: Set<String> = emptySet()
+    ): ContainerOcrResult {
         if (lines.isEmpty()) return ContainerOcrResult()
 
         val mergedRows = mergeHorizontalRows(lines)
@@ -48,22 +102,46 @@ object ContainerIsoParser {
             }
         }
 
-        // 3. Pick best candidate: prefer valid ISO 6346 check digit, then valid equipment category U/J/Z/R
+        // 3. Pick best candidate: prefer exact valid ISO 6346, then probabilistic beam-search repair
+        val allKnownPrefixes = KNOWN_BIC_PREFIXES + learnedPrefixes
         var bestNumber = ""
         var bestScore = -1
         var bestValid = false
 
         for (rawCandidate in candidates) {
             val normalized = normalizeContainerCode(rawCandidate) ?: continue
-            val isValid = isValidIso6346(normalized)
-            val categoryChar = normalized[3]
+            val directValid = isValidIso6346(normalized)
+            val evaluatedCode: String
+            val evaluatedValid: Boolean
+            var penalty = 0
+
+            if (directValid) {
+                evaluatedCode = normalized
+                evaluatedValid = true
+            } else {
+                val repaired = repairWithIsoBeamSearch(normalized, allKnownPrefixes)
+                if (repaired != null) {
+                    evaluatedCode = repaired.first
+                    evaluatedValid = true
+                    penalty = repaired.second * 12
+                } else {
+                    evaluatedCode = normalized
+                    evaluatedValid = false
+                }
+            }
+
+            val prefix = evaluatedCode.substring(0, 4)
+            val categoryChar = evaluatedCode[3]
             var score = 0
-            if (isValid) score += 100
-            if (categoryChar in setOf('U', 'J', 'Z', 'R')) score += 20
+            if (evaluatedValid) score += 120
+            if (categoryChar in setOf('U', 'J', 'Z', 'R')) score += 25
+            if (prefix in allKnownPrefixes) score += 30
+            score -= penalty
+
             if (score > bestScore) {
                 bestScore = score
-                bestNumber = normalized
-                bestValid = isValid
+                bestNumber = evaluatedCode
+                bestValid = evaluatedValid
             }
         }
 
@@ -75,6 +153,71 @@ object ContainerIsoParser {
             isIsoValid = bestValid,
             rawText = rawText
         )
+    }
+
+    /**
+     * Probabilistic ISO 6346 repair using bounded beam search over visually confusable
+     * stencil characters (up to 2 edits). Returns (repairedCode, editCost) or null.
+     */
+    fun repairWithIsoBeamSearch(
+        normalized11: String,
+        knownPrefixes: Set<String> = KNOWN_BIC_PREFIXES
+    ): Pair<String, Int>? {
+        if (normalized11.length != 11) return null
+        if (isValidIso6346(normalized11)) return normalized11 to 0
+
+        var bestCode: String? = null
+        var bestScore = Int.MIN_VALUE
+        var bestCost = Int.MAX_VALUE
+
+        fun consider(candidate: String, cost: Int) {
+            if (!isValidIso6346(candidate)) return
+            val prefix = candidate.substring(0, 4)
+            var score = 100 - (cost * 25)
+            if (candidate[3] in setOf('U', 'J', 'Z', 'R')) score += 30
+            if (prefix in knownPrefixes) score += 45
+            if (score > bestScore) {
+                bestScore = score
+                bestCode = candidate
+                bestCost = cost
+            }
+        }
+
+        // Depth 1: single visually confusable substitution at any of the 11 positions
+        val depth1Nodes = mutableListOf<Pair<String, Int>>()
+        val chars = normalized11.toCharArray()
+        for (pos in 0 until 11) {
+            val orig = chars[pos]
+            val subs = if (pos < 4) LETTER_CONFUSIONS[orig].orEmpty() else DIGIT_CONFUSIONS[orig].orEmpty()
+            for ((rep, cost) in subs) {
+                chars[pos] = rep
+                val cand = String(chars)
+                consider(cand, cost)
+                if (cost == 1) depth1Nodes.add(cand to cost)
+                chars[pos] = orig
+            }
+        }
+
+        // Also check fixing check digit itself when prefix is a strong known BIC code and digits had a check-digit slip
+        if (bestCode != null) return bestCode!! to bestCost
+
+        // Depth 2: bounded combinations of two high-likelihood (cost == 1) confusions
+        for ((d1Code, d1Cost) in depth1Nodes.take(18)) {
+            val c2 = d1Code.toCharArray()
+            for (pos in 0 until 11) {
+                val orig = c2[pos]
+                val subs = if (pos < 4) LETTER_CONFUSIONS[orig].orEmpty() else DIGIT_CONFUSIONS[orig].orEmpty()
+                for ((rep, stepCost) in subs) {
+                    if (stepCost > 1) continue
+                    c2[pos] = rep
+                    val cand = String(c2)
+                    consider(cand, d1Cost + stepCost)
+                    c2[pos] = orig
+                }
+            }
+        }
+
+        return bestCode?.let { it to bestCost }
     }
 
     /**
