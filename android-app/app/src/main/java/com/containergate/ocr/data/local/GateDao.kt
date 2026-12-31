@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 @Dao
 interface GateDao {
@@ -45,6 +46,18 @@ interface GateDao {
     @Transaction
     @Query("SELECT * FROM gate_transactions WHERE id = :txId LIMIT 1")
     suspend fun getTransactionWithContainers(txId: Long): TransactionWithContainers?
+
+    @Transaction
+    @Query("SELECT * FROM gate_transactions WHERE shiftSessionId = :shiftId")
+    suspend fun getTransactionsWithContainersByShift(shiftId: Long): List<TransactionWithContainers>
+
+    @Transaction
+    @Query("SELECT * FROM gate_transactions WHERE clientTxId = :clientTxId LIMIT 1")
+    suspend fun findTransactionByClientTxId(clientTxId: String): TransactionWithContainers?
+
+    @Transaction
+    @Query("SELECT * FROM gate_transactions WHERE remoteRecordId = :remoteId LIMIT 1")
+    suspend fun findTransactionByRemoteId(remoteId: String): TransactionWithContainers?
 
     @Transaction
     @Query("SELECT * FROM gate_transactions WHERE shiftSessionId = :shiftId ORDER BY displayTimeMillis ASC, id ASC")
@@ -118,5 +131,107 @@ interface GateDao {
         }
         insertContainers(mapped)
         return txId
+    }
+
+    /**
+     * Atomically reconciles server records for a shift into Room without overwriting local
+     * PENDING/FAILED records or losing local cached photo files.
+     */
+    @Transaction
+    suspend fun mergeRemoteShiftTransactions(
+        shiftId: Long,
+        remoteEntries: List<Pair<GateTransactionEntity, List<ContainerItemEntity>>>
+    ) {
+        val localShiftList = getTransactionsWithContainersByShift(shiftId)
+        val remoteIdsInShift = remoteEntries.mapNotNull { it.first.remoteRecordId }.toSet()
+
+        for ((remoteTx, remoteItems) in remoteEntries) {
+            val existing = findTransactionByClientTxId(remoteTx.clientTxId)
+                ?: remoteTx.remoteRecordId?.let { findTransactionByRemoteId(it) }
+
+            if (existing != null) {
+                if (existing.transaction.syncStatus != SyncStatus.SYNCED) {
+                    // Never clobber local unsynced edits or newly captured scans
+                    continue
+                }
+                val preservedTruckPhoto = pickPreferredPhotoPath(
+                    localPath = existing.transaction.truckPhotoPath,
+                    remotePath = remoteTx.truckPhotoPath
+                )
+                val updatedTx = remoteTx.copy(
+                    id = existing.transaction.id,
+                    shiftSessionId = shiftId,
+                    truckPhotoPath = preservedTruckPhoto,
+                    syncStatus = SyncStatus.SYNCED,
+                    lastSyncError = null
+                )
+                updateTransaction(updatedTx)
+
+                if (remoteItems.isNotEmpty() || existing.containers.isEmpty()) {
+                    val existingByClientId = existing.containers.associateBy { it.clientItemId }
+                    val existingByRemoteId = existing.containers
+                        .mapNotNull { item -> item.remoteRecordId?.let { it to item } }
+                        .toMap()
+
+                    deleteContainersForTransaction(existing.transaction.id)
+                    if (remoteItems.isNotEmpty()) {
+                        val mergedItems = remoteItems.mapIndexed { idx, item ->
+                            val prev = existingByClientId[item.clientItemId]
+                                ?: item.remoteRecordId?.let { existingByRemoteId[it] }
+                            item.copy(
+                                id = 0L,
+                                transactionId = existing.transaction.id,
+                                sequenceOrder = idx + 1,
+                                containerPhotoPath = pickPreferredPhotoPath(
+                                    localPath = prev?.containerPhotoPath,
+                                    remotePath = item.containerPhotoPath
+                                )
+                            )
+                        }
+                        insertContainers(mergedItems)
+                    }
+                }
+            } else {
+                val newTxId = insertTransaction(
+                    remoteTx.copy(
+                        id = 0L,
+                        shiftSessionId = shiftId,
+                        syncStatus = SyncStatus.SYNCED,
+                        lastSyncError = null
+                    )
+                )
+                if (remoteItems.isNotEmpty()) {
+                    val mapped = remoteItems.mapIndexed { idx, item ->
+                        item.copy(
+                            id = 0L,
+                            transactionId = newTxId,
+                            sequenceOrder = idx + 1
+                        )
+                    }
+                    insertContainers(mapped)
+                }
+            }
+        }
+
+        // Remove synced records in this shift that were deleted on the server (or moved off-shift)
+        for (local in localShiftList) {
+            val remoteId = local.transaction.remoteRecordId
+            if (
+                local.transaction.syncStatus == SyncStatus.SYNCED &&
+                !remoteId.isNullOrBlank() &&
+                remoteId !in remoteIdsInShift
+            ) {
+                deleteTransaction(local.transaction.id)
+            }
+        }
+    }
+
+    private fun pickPreferredPhotoPath(localPath: String?, remotePath: String): String {
+        if (!localPath.isNullOrBlank() && !localPath.startsWith("http", ignoreCase = true)) {
+            if (File(localPath).exists()) {
+                return localPath
+            }
+        }
+        return remotePath
     }
 }

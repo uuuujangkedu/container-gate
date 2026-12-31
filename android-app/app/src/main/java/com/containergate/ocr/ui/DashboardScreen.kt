@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
@@ -60,10 +61,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,6 +82,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.containergate.ocr.data.local.ContainerSize
 import com.containergate.ocr.data.local.DirectionType
@@ -88,6 +94,7 @@ import com.containergate.ocr.data.local.ShiftType
 import com.containergate.ocr.data.local.SyncStatus
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.local.UserSessionState
+import com.containergate.ocr.data.remote.RealtimeStatus
 import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.data.repository.GateRepository
 import com.containergate.ocr.export.ExportDirectionFilter
@@ -98,7 +105,9 @@ import com.containergate.ocr.ui.theme.GateColors
 import com.containergate.ocr.update.AppReleaseInfo
 import com.containergate.ocr.update.AppUpdateManager
 import com.containergate.ocr.update.InstallLaunchResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -122,21 +131,83 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     val activeShift by repository.observeActiveShift().collectAsState(initial = null)
     val pendingSyncCount by repository.observePendingSyncCount().collectAsState(initial = 0)
+    val realtimeStatus by repository.realtimeStatus.collectAsState()
 
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableFloatStateOf(0f) }
     var downloadedUpdateApk by remember { mutableStateOf<File?>(null) }
+    var lastUpdateCheckMillis by remember { mutableLongStateOf(0L) }
+
+    fun refreshUpdateBanner(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastUpdateCheckMillis < 45_000L) return
+        lastUpdateCheckMillis = now
+        scope.launch {
+            appUpdateManager.checkLatestRelease().onSuccess { info ->
+                if (info?.isUpdateAvailable == true) {
+                    if (availableUpdate?.tagName != info.tagName) {
+                        downloadedUpdateApk = null
+                    }
+                    availableUpdate = info
+                } else if (info != null && !info.isUpdateAvailable) {
+                    availableUpdate = null
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         repository.ensureActiveShift()
-        appUpdateManager.checkLatestRelease().onSuccess { info ->
-            if (info?.isUpdateAvailable == true) {
-                availableUpdate = info
+        refreshUpdateBanner(force = true)
+    }
+
+    // Lifecycle-aware PocketBase SSE Realtime + live update check on foreground resume
+    DisposableEffect(lifecycleOwner, session.isAuthenticated, session.normalizedServerUrl) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (session.isAuthenticated) {
+                        repository.startRealtime()
+                        repository.triggerSyncNow()
+                        repository.schedulePull(delayMs = 50L)
+                    } else {
+                        repository.stopRealtime()
+                    }
+                    refreshUpdateBanner(force = false)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    repository.stopRealtime()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            if (session.isAuthenticated) {
+                repository.startRealtime()
+                repository.schedulePull(delayMs = 50L)
+            } else {
+                repository.stopRealtime()
+            }
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            repository.stopRealtime()
+        }
+    }
+
+    // Periodic ETag-cached release check every 90s while Dashboard stays open in foreground
+    LaunchedEffect(lifecycleOwner) {
+        while (isActive) {
+            delay(90_000L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                refreshUpdateBanner(force = true)
             }
         }
     }
@@ -258,15 +329,39 @@ fun DashboardScreen(
                             )
                             val displayOfficer = session.officerName.ifBlank { activeShift?.officerName.orEmpty() }
                             val shiftSubtitle = activeShift?.let {
-                                "${GateRepository.shiftLabel(it.shiftType)} | ${it.shiftDate} | $displayOfficer"
+                                val base = "${GateRepository.shiftLabel(it.shiftType)} | ${it.shiftDate} | $displayOfficer"
+                                if (session.isAuthenticated && realtimeStatus == RealtimeStatus.LIVE) {
+                                    "LIVE • $base"
+                                } else {
+                                    base
+                                }
                             } ?: "Menyiapkan shift..."
-                            Text(
-                                text = shiftSubtitle,
-                                fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (session.isAuthenticated && realtimeStatus != RealtimeStatus.OFFLINE) {
+                                    val dotColor = when (realtimeStatus) {
+                                        RealtimeStatus.LIVE -> Color(0xFF34D399)
+                                        RealtimeStatus.CONNECTING,
+                                        RealtimeStatus.RECONNECTING -> Color(0xFFFBBF24)
+                                        RealtimeStatus.OFFLINE -> Color.Transparent
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                }
+                                Text(
+                                    text = shiftSubtitle,
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     },
                     actions = {
@@ -289,7 +384,16 @@ fun DashboardScreen(
                             onClick = {
                                 if (session.isAuthenticated) {
                                     repository.triggerSyncNow()
-                                    Toast.makeText(context, "Sinkronisasi ke server dijalankan...", Toast.LENGTH_SHORT).show()
+                                    repository.startRealtime()
+                                    scope.launch {
+                                        val pulled = repository.pullActiveShiftFromServer()
+                                        val msg = pulled.fold(
+                                            onSuccess = { count -> "Sinkronisasi selesai ($count data di shift ini)." },
+                                            onFailure = { "Gagal menarik data server. Periksa koneksi." }
+                                        )
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    refreshUpdateBanner(force = true)
                                 } else {
                                     Toast.makeText(context, "Mode offline aktif. Masuk di Pengaturan untuk sinkronisasi.", Toast.LENGTH_SHORT).show()
                                 }
@@ -1038,10 +1142,9 @@ private fun TransactionCard(
                         }
                     }
                     photoRequests.take(3).forEach { req ->
-                        val file = File(req.filePath)
-                        if (file.exists()) {
+                        if (hasDisplayablePhoto(req.filePath)) {
                             AsyncImage(
-                                model = file,
+                                model = toCoilPhotoModel(req.filePath),
                                 contentDescription = "Perbesar ${req.title}",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

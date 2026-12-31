@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.ui.theme.GateColors
 import java.io.File
 
@@ -49,6 +50,15 @@ data class ZoomPhotoRequest(
     val title: String,
     val filePath: String
 )
+
+fun hasDisplayablePhoto(path: String?): Boolean {
+    if (path.isNullOrBlank()) return false
+    return SyncApiService.isRemotePhotoUrl(path) || File(path).exists()
+}
+
+fun toCoilPhotoModel(path: String): Any {
+    return if (SyncApiService.isRemotePhotoUrl(path)) path else File(path)
+}
 
 @Composable
 fun PhotoZoomDialog(
@@ -104,7 +114,7 @@ fun PhotoZoomDialog(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = File(photo.filePath),
+                    model = toCoilPhotoModel(photo.filePath),
                     contentDescription = photo.title,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier

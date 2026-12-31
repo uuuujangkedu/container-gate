@@ -12,11 +12,21 @@ import com.containergate.ocr.data.local.SyncStatus
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.local.UserSessionState
 import com.containergate.ocr.data.remote.LoginResult
+import com.containergate.ocr.data.remote.PocketBaseRealtimeClient
+import com.containergate.ocr.data.remote.RealtimeStatus
 import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.worker.TransactionSyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -44,7 +54,100 @@ class GateRepository(
     private val syncApiService: SyncApiService,
     private val photoStorage: PrivatePhotoStorage
 ) {
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pullMutex = Mutex()
+    private var debouncedPullJob: Job? = null
+
+    private val realtimeClient = PocketBaseRealtimeClient(
+        onConnected = { schedulePull(delayMs = 50L) },
+        onRemoteChange = { schedulePull(delayMs = 450L) }
+    )
+
     val sessionFlow: StateFlow<UserSessionState> = sessionPreferences.session
+    val realtimeStatus: StateFlow<RealtimeStatus> = realtimeClient.status
+
+    fun startRealtime() {
+        val session = sessionPreferences.getCurrent()
+        if (session.isAuthenticated && session.normalizedServerUrl.isNotBlank()) {
+            realtimeClient.start(session.normalizedServerUrl, session.authToken)
+        } else {
+            realtimeClient.stop()
+        }
+    }
+
+    fun stopRealtime() {
+        debouncedPullJob?.cancel()
+        debouncedPullJob = null
+        realtimeClient.stop()
+    }
+
+    fun schedulePull(delayMs: Long = 350L) {
+        debouncedPullJob?.cancel()
+        debouncedPullJob = repoScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            pullActiveShiftFromServer()
+        }
+    }
+
+    /**
+     * Pulls all transactions & container items for the currently active shift from PocketBase
+     * and atomically merges them into Room without touching local unsynced edits.
+     */
+    suspend fun pullActiveShiftFromServer(): Result<Int> = pullMutex.withLock {
+        val session = sessionPreferences.getCurrent()
+        if (!session.isAuthenticated || session.normalizedServerUrl.isBlank()) {
+            return Result.success(0)
+        }
+        val activeShift = ensureActiveShift()
+        val fetched = syncApiService.fetchShiftTransactions(
+            serverUrl = session.normalizedServerUrl,
+            authToken = session.authToken,
+            shiftDate = activeShift.shiftDate,
+            shiftType = activeShift.shiftType
+        )
+        fetched.map { remoteList ->
+            val mapped = remoteList.map { rTx ->
+                val txEntity = GateTransactionEntity(
+                    id = 0L,
+                    clientTxId = rTx.clientTxId,
+                    shiftSessionId = activeShift.id,
+                    shiftDate = rTx.shiftDate,
+                    shiftType = rTx.shiftType,
+                    officerName = rTx.officerName,
+                    licensePlate = rTx.licensePlate,
+                    direction = rTx.direction,
+                    capturedAtMillis = rTx.capturedAtMillis,
+                    displayTimeMillis = rTx.displayTimeMillis,
+                    truckPhotoPath = rTx.truckPhotoUrl,
+                    syncStatus = SyncStatus.SYNCED,
+                    remoteRecordId = rTx.remoteId,
+                    lastSyncError = null,
+                    rawOcrPlate = rTx.rawOcrPlate
+                )
+                val itemEntities = rTx.containers.map { rItem ->
+                    ContainerItemEntity(
+                        id = 0L,
+                        clientItemId = rItem.clientItemId,
+                        transactionId = 0L,
+                        sequenceOrder = rItem.sequenceOrder,
+                        containerNumber = rItem.containerNumber,
+                        isoCode = rItem.isoCode,
+                        sizeFeet = rItem.sizeFeet,
+                        containerType = rItem.containerType,
+                        loadStatus = rItem.loadStatus,
+                        isIsoValid = rItem.isIsoValid,
+                        containerPhotoPath = rItem.containerPhotoUrl,
+                        remoteRecordId = rItem.remoteId,
+                        rawOcrContainer = rItem.rawOcrContainer,
+                        rawOcrIso = rItem.rawOcrIso
+                    )
+                }
+                txEntity to itemEntities
+            }
+            dao.mergeRemoteShiftTransactions(activeShift.id, mapped)
+            remoteList.size
+        }
+    }
 
     fun observeActiveShift(): Flow<ShiftSessionEntity?> = dao.observeActiveShift()
 
@@ -83,7 +186,7 @@ class GateRepository(
         sessionPreferences.updateOfficerName(cleanOfficer)
         dao.deactivateAllShifts()
         val existing = dao.findShift(shiftDate, shiftType)
-        return if (existing != null) {
+        val activated = if (existing != null) {
             dao.activateShift(existing.id, cleanOfficer)
             existing.copy(isActive = true, officerName = cleanOfficer)
         } else {
@@ -96,6 +199,8 @@ class GateRepository(
             val id = dao.insertShift(newShift)
             newShift.copy(id = id)
         }
+        schedulePull(delayMs = 50L)
+        return activated
     }
 
     suspend fun saveTransaction(
@@ -205,6 +310,7 @@ class GateRepository(
             )
             dao.updateActiveShiftOfficerName(login.name)
             triggerSyncNow()
+            startRealtime()
         }
         return result
     }
@@ -236,17 +342,20 @@ class GateRepository(
                 userRole = updated.role
             )
             dao.updateActiveShiftOfficerName(updated.name)
+            startRealtime()
         }
         return result
     }
 
     suspend fun enableOfflineMode(officerName: String, serverUrl: String) {
         val cleanName = officerName.trim().ifBlank { "Petugas Gerbang" }
+        stopRealtime()
         sessionPreferences.enableOfflineMode(cleanName, serverUrl)
         dao.updateActiveShiftOfficerName(cleanName)
     }
 
     fun logout() {
+        stopRealtime()
         sessionPreferences.logout()
     }
 

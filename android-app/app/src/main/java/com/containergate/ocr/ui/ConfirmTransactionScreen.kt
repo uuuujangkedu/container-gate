@@ -563,7 +563,7 @@ fun ConfirmTransactionScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (truckPhotoPath.isNotBlank() && File(truckPhotoPath).exists()) {
+                        if (hasDisplayablePhoto(truckPhotoPath)) {
                             Box(
                                 modifier = Modifier
                                     .size(76.dp)
@@ -577,7 +577,7 @@ fun ConfirmTransactionScreen(
                                     }
                             ) {
                                 AsyncImage(
-                                    model = File(truckPhotoPath),
+                                    model = toCoilPhotoModel(truckPhotoPath),
                                     contentDescription = "Lihat dan perbesar foto truk",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -699,7 +699,7 @@ fun ConfirmTransactionScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (draft.containerPhotoPath.isNotBlank() && File(draft.containerPhotoPath).exists()) {
+                            if (hasDisplayablePhoto(draft.containerPhotoPath)) {
                                 Box(
                                     modifier = Modifier
                                         .size(68.dp)
@@ -718,7 +718,7 @@ fun ConfirmTransactionScreen(
                                         }
                                 ) {
                                     AsyncImage(
-                                        model = File(draft.containerPhotoPath),
+                                        model = toCoilPhotoModel(draft.containerPhotoPath),
                                         contentDescription = "Lihat dan perbesar foto kontainer ${index + 1}",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()

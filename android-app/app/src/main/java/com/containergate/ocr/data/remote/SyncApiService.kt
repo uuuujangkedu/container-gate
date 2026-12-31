@@ -1,7 +1,12 @@
 package com.containergate.ocr.data.remote
 
 import com.containergate.ocr.data.local.ContainerItemEntity
+import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.ContainerType
+import com.containergate.ocr.data.local.DirectionType
 import com.containergate.ocr.data.local.GateTransactionEntity
+import com.containergate.ocr.data.local.LoadStatus
+import com.containergate.ocr.data.local.ShiftType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,6 +19,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -24,6 +30,38 @@ data class LoginResult(
     val email: String,
     val name: String,
     val role: String
+)
+
+data class RemoteContainerItem(
+    val remoteId: String,
+    val clientItemId: String,
+    val remoteTransactionId: String,
+    val sequenceOrder: Int,
+    val containerNumber: String,
+    val isoCode: String?,
+    val sizeFeet: String,
+    val containerType: String,
+    val loadStatus: String,
+    val isIsoValid: Boolean,
+    val containerPhotoUrl: String,
+    val rawOcrContainer: String?,
+    val rawOcrIso: String?
+)
+
+data class RemoteGateTransaction(
+    val remoteId: String,
+    val clientTxId: String,
+    val shiftDate: String,
+    val shiftType: String,
+    val officerName: String,
+    val licensePlate: String,
+    val direction: String,
+    val capturedAtMillis: Long,
+    val displayTimeMillis: Long,
+    val displayTime: String,
+    val truckPhotoUrl: String,
+    val rawOcrPlate: String?,
+    val containers: List<RemoteContainerItem>
 )
 
 class SyncApiService {
@@ -138,13 +176,15 @@ class SyncApiService {
                 (!tx.rawOcrPlate.isNullOrBlank() && tx.rawOcrPlate != tx.licensePlate).toString()
             )
 
-        val photoFile = File(tx.truckPhotoPath)
-        if (photoFile.exists() && photoFile.length() > 0) {
-            multipart.addFormDataPart(
-                "truck_photo",
-                photoFile.name,
-                photoFile.asRequestBody("image/jpeg".toMediaType())
-            )
+        if (tx.truckPhotoPath.isNotBlank() && !isRemotePhotoUrl(tx.truckPhotoPath)) {
+            val photoFile = File(tx.truckPhotoPath)
+            if (photoFile.exists() && photoFile.length() > 0) {
+                multipart.addFormDataPart(
+                    "truck_photo",
+                    photoFile.name,
+                    photoFile.asRequestBody("image/jpeg".toMediaType())
+                )
+            }
         }
 
         val url = if (existingId != null) {
@@ -205,13 +245,15 @@ class SyncApiService {
                     ).toString()
             )
 
-        val photoFile = File(item.containerPhotoPath)
-        if (photoFile.exists() && photoFile.length() > 0) {
-            multipart.addFormDataPart(
-                "container_photo",
-                photoFile.name,
-                photoFile.asRequestBody("image/jpeg".toMediaType())
-            )
+        if (item.containerPhotoPath.isNotBlank() && !isRemotePhotoUrl(item.containerPhotoPath)) {
+            val photoFile = File(item.containerPhotoPath)
+            if (photoFile.exists() && photoFile.length() > 0) {
+                multipart.addFormDataPart(
+                    "container_photo",
+                    photoFile.name,
+                    photoFile.asRequestBody("image/jpeg".toMediaType())
+                )
+            }
         }
 
         val url = if (existingId != null) {
@@ -266,6 +308,171 @@ class SyncApiService {
         }
     }
 
+    /**
+     * Fetches all transactions (with their container items) belonging to the given operational shift.
+     * Supports two-shift schedule (PAGI 08:00-20:00 and MALAM 20:00-08:00 across midnight rollover).
+     */
+    suspend fun fetchShiftTransactions(
+        serverUrl: String,
+        authToken: String,
+        shiftDate: String,
+        shiftType: String
+    ): Result<List<RemoteGateTransaction>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = serverUrl.trim().trimEnd('/')
+            val nextDate = addDaysToYmd(shiftDate, 1)
+            val safeDate = shiftDate.replace("'", "")
+            val safeNext = nextDate.replace("'", "")
+
+            val pbFilter = if (shiftType == ShiftType.MALAM) {
+                "(shift_date='$safeDate'||shift_date='$safeNext')&&shift_type='MALAM'"
+            } else {
+                "shift_date='$safeDate'&&shift_type='PAGI'"
+            }
+
+            val rawTxObjects = fetchAllPages(
+                baseUrl = baseUrl,
+                authToken = authToken,
+                collection = "gate_transactions",
+                filter = pbFilter,
+                sort = "-created"
+            )
+
+            val matchedTx = rawTxObjects.mapNotNull { obj ->
+                val remoteId = obj.optString("id", "").trim()
+                if (remoteId.isBlank()) return@mapNotNull null
+
+                val recDate = obj.optString("shift_date", shiftDate).trim()
+                val recShiftType = obj.optString("shift_type", shiftType).trim().ifBlank { shiftType }
+                val displayTime = obj.optString("display_time", "").trim()
+                if (!belongsToShift(shiftDate, shiftType, recDate, recShiftType, displayTime)) {
+                    return@mapNotNull null
+                }
+
+                val capturedAtMillis = parseIsoMillis(obj.optString("captured_at", ""))
+                    ?: parseIsoMillis(obj.optString("created", ""))
+                    ?: System.currentTimeMillis()
+                val displayTimeMillis = parseDisplayTimeMillis(recDate, displayTime, capturedAtMillis)
+                val truckPhotoName = obj.optString("truck_photo", "").trim()
+                val truckPhotoUrl = if (truckPhotoName.isNotBlank()) {
+                    "$baseUrl/api/files/gate_transactions/$remoteId/$truckPhotoName"
+                } else {
+                    ""
+                }
+
+                RemoteGateTransaction(
+                    remoteId = remoteId,
+                    clientTxId = obj.optString("client_tx_id", "").trim().ifBlank { "remote_$remoteId" },
+                    shiftDate = recDate,
+                    shiftType = recShiftType,
+                    officerName = obj.optString("officer_name", "").trim().ifBlank { "Petugas Gerbang" },
+                    licensePlate = obj.optString("license_plate", "").trim().uppercase().replace(Regex("\\s+"), ""),
+                    direction = obj.optString("direction", DirectionType.IN).trim().ifBlank { DirectionType.IN },
+                    capturedAtMillis = capturedAtMillis,
+                    displayTimeMillis = displayTimeMillis,
+                    displayTime = displayTime,
+                    truckPhotoUrl = truckPhotoUrl,
+                    rawOcrPlate = obj.optString("raw_ocr_plate", "").trim().ifBlank { null },
+                    containers = emptyList()
+                )
+            }
+
+            if (matchedTx.isEmpty()) {
+                return@runCatching emptyList()
+            }
+
+            val containersByTxId = mutableMapOf<String, MutableList<RemoteContainerItem>>()
+            matchedTx.map { it.remoteId }.chunked(25).forEach { idChunk ->
+                val chunkFilter = idChunk.joinToString("||") { id -> "transaction='${id.replace("'", "")}'" }
+                val itemObjects = fetchAllPages(
+                    baseUrl = baseUrl,
+                    authToken = authToken,
+                    collection = "container_items",
+                    filter = chunkFilter,
+                    sort = "sequence_order"
+                )
+                itemObjects.forEach { obj ->
+                    val itemRemoteId = obj.optString("id", "").trim()
+                    val txId = obj.optString("transaction", "").trim()
+                    if (itemRemoteId.isBlank() || txId.isBlank()) return@forEach
+
+                    val photoName = obj.optString("container_photo", "").trim()
+                    val photoUrl = if (photoName.isNotBlank()) {
+                        "$baseUrl/api/files/container_items/$itemRemoteId/$photoName"
+                    } else {
+                        ""
+                    }
+                    val item = RemoteContainerItem(
+                        remoteId = itemRemoteId,
+                        clientItemId = obj.optString("client_item_id", "").trim().ifBlank { "remote_item_$itemRemoteId" },
+                        remoteTransactionId = txId,
+                        sequenceOrder = obj.optInt("sequence_order", 1).coerceAtLeast(1),
+                        containerNumber = obj.optString("container_number", "").trim().uppercase().replace(Regex("\\s+"), ""),
+                        isoCode = obj.optString("iso_code", "").trim().uppercase().ifBlank { null },
+                        sizeFeet = obj.optString("size_feet", ContainerSize.FT_40).trim().ifBlank { ContainerSize.FT_40 },
+                        containerType = obj.optString("container_type", ContainerType.DRY).trim().uppercase().ifBlank { ContainerType.DRY },
+                        loadStatus = obj.optString("load_status", LoadStatus.FL).trim().uppercase().ifBlank { LoadStatus.FL },
+                        isIsoValid = obj.optBoolean("is_iso_valid", false),
+                        containerPhotoUrl = photoUrl,
+                        rawOcrContainer = obj.optString("raw_ocr_container", "").trim().ifBlank { null },
+                        rawOcrIso = obj.optString("raw_ocr_iso", "").trim().ifBlank { null }
+                    )
+                    containersByTxId.getOrPut(txId) { mutableListOf() }.add(item)
+                }
+            }
+
+            matchedTx.map { tx ->
+                val items = containersByTxId[tx.remoteId]
+                    ?.sortedBy { it.sequenceOrder }
+                    .orEmpty()
+                tx.copy(containers = items)
+            }
+        }
+    }
+
+    private fun fetchAllPages(
+        baseUrl: String,
+        authToken: String,
+        collection: String,
+        filter: String,
+        sort: String
+    ): List<JSONObject> {
+        val result = mutableListOf<JSONObject>()
+        var page = 1
+        val encodedFilter = URLEncoder.encode(filter, "UTF-8")
+        val encodedSort = URLEncoder.encode(sort, "UTF-8")
+
+        while (page <= 10) {
+            val url = "$baseUrl/api/collections/$collection/records?page=$page&perPage=200&filter=$encodedFilter&sort=$encodedSort"
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", authToken)
+                .get()
+                .build()
+
+            val pageJson = client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        parsePocketBaseError(body, "Gagal memuat $collection (HTTP ${response.code})")
+                    )
+                }
+                JSONObject(body)
+            }
+
+            val items = pageJson.optJSONArray("items")
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    result.add(items.getJSONObject(i))
+                }
+            }
+            val totalPages = pageJson.optInt("totalPages", 1)
+            if (page >= totalPages) break
+            page++
+        }
+        return result
+    }
+
     private fun findRecordIdByClientId(
         baseUrl: String,
         authToken: String,
@@ -303,6 +510,12 @@ class SyncApiService {
     }
 
     companion object {
+        fun isRemotePhotoUrl(path: String?): Boolean {
+            if (path.isNullOrBlank()) return false
+            return path.startsWith("http://", ignoreCase = true) ||
+                path.startsWith("https://", ignoreCase = true)
+        }
+
         fun formatIso8601(millis: Long): String {
             val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
             sdf.timeZone = TimeZone.getDefault()
@@ -312,6 +525,85 @@ class SyncApiService {
         fun formatDisplayTime(millis: Long): String {
             val sdf = SimpleDateFormat("HH:mm", Locale.US)
             return sdf.format(Date(millis))
+        }
+
+        fun belongsToShift(
+            targetShiftDate: String,
+            targetShiftType: String,
+            recShiftDate: String,
+            recShiftType: String,
+            displayTime: String
+        ): Boolean {
+            if (targetShiftType == ShiftType.PAGI) {
+                return recShiftDate == targetShiftDate && recShiftType == ShiftType.PAGI
+            }
+            if (recShiftType != ShiftType.MALAM) return false
+            val nextDate = addDaysToYmd(targetShiftDate, 1)
+            val dispHour = displayTime.split(":").firstOrNull()?.toIntOrNull() ?: -1
+            return when (recShiftDate) {
+                targetShiftDate -> dispHour !in 0..7
+                nextDate -> dispHour in 0..7
+                else -> false
+            }
+        }
+
+        fun parseDisplayTimeMillis(
+            shiftDate: String,
+            displayTime: String,
+            fallbackMillis: Long
+        ): Long {
+            val dateParts = shiftDate.split("-")
+            val timeParts = displayTime.split(":")
+            if (dateParts.size != 3 || timeParts.size < 2) return fallbackMillis
+            val year = dateParts[0].toIntOrNull() ?: return fallbackMillis
+            val month = dateParts[1].toIntOrNull() ?: return fallbackMillis
+            val day = dateParts[2].toIntOrNull() ?: return fallbackMillis
+            val hour = timeParts[0].toIntOrNull() ?: return fallbackMillis
+            val minute = timeParts[1].toIntOrNull() ?: return fallbackMillis
+            if (hour !in 0..23 || minute !in 0..59) return fallbackMillis
+
+            return Calendar.getInstance().apply {
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, month - 1)
+                set(Calendar.DAY_OF_MONTH, day)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+
+        fun parseIsoMillis(raw: String?): Long? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank()) return null
+            val normalized = trimmed.replace(' ', 'T')
+            val patterns = listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            )
+            for (pattern in patterns) {
+                val parsed = runCatching {
+                    SimpleDateFormat(pattern, Locale.US).apply {
+                        if (pattern.endsWith("'Z'")) {
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }
+                    }.parse(normalized)?.time
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+            return null
+        }
+
+        private fun addDaysToYmd(ymd: String, deltaDays: Int): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = runCatching { sdf.parse(ymd) }.getOrNull() ?: return ymd
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, deltaDays)
+            }
+            return sdf.format(cal.time)
         }
     }
 }

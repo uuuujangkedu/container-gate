@@ -39,22 +39,39 @@ class AppUpdateManager(private val context: Context) {
         .followRedirects(true)
         .build()
 
+    @Volatile
+    private var cachedEtag: String? = null
+
+    @Volatile
+    private var cachedRelease: AppReleaseInfo? = null
+
     suspend fun checkLatestRelease(
         currentVersionName: String = BuildConfig.VERSION_NAME
     ): Result<AppReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url(RELEASES_API_URL)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "ContainerGateOCR-Android/$currentVersionName")
                 .get()
-                .build()
 
-            client.newCall(request).execute().use { response ->
+            cachedEtag?.takeIf { it.isNotBlank() }?.let { etag ->
+                reqBuilder.header("If-None-Match", etag)
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (response.code == 304) {
+                    val cached = cachedRelease ?: return@runCatching null
+                    return@runCatching cached.copy(
+                        isUpdateAvailable = isRemoteNewer(currentVersionName, cached.tagName)
+                    )
+                }
+
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     throw IllegalStateException("Gagal memeriksa rilis (HTTP ${response.code})")
                 }
+                val etag = response.header("ETag")
                 val releases = JSONArray(body)
                 for (i in 0 until releases.length()) {
                     val release = releases.getJSONObject(i)
@@ -80,7 +97,7 @@ class AppUpdateManager(private val context: Context) {
                     val title = release.optString("name", tag).ifBlank { tag }
                     val notes = release.optString("body", "").trim()
 
-                    return@runCatching AppReleaseInfo(
+                    val info = AppReleaseInfo(
                         tagName = tag,
                         title = title,
                         notes = notes,
@@ -89,6 +106,11 @@ class AppUpdateManager(private val context: Context) {
                         apkSizeBytes = apkSize,
                         isUpdateAvailable = isRemoteNewer(currentVersionName, tag)
                     )
+                    if (!etag.isNullOrBlank()) {
+                        cachedEtag = etag
+                        cachedRelease = info
+                    }
+                    return@runCatching info
                 }
                 null
             }
