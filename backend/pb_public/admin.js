@@ -13,6 +13,8 @@
     recapView: 'shifts',
     editingUserId: null,
     deletingUser: null,
+    purgingTx: null,
+    trashItems: [],
     deferredInstallPrompt: null,
     toastTimer: null,
   };
@@ -32,10 +34,26 @@
     logoutBtn: document.getElementById('logoutBtn'),
     tabAccountsBtn: document.getElementById('tabAccountsBtn'),
     tabRecapBtn: document.getElementById('tabRecapBtn'),
+    tabTrashBtn: document.getElementById('tabTrashBtn'),
     tabLogsBtn: document.getElementById('tabLogsBtn'),
     accountsPanel: document.getElementById('accountsPanel'),
     recapPanel: document.getElementById('recapPanel'),
+    trashPanel: document.getElementById('trashPanel'),
     logsPanel: document.getElementById('logsPanel'),
+    refreshTrashBtn: document.getElementById('refreshTrashBtn'),
+    trashLoadingState: document.getElementById('trashLoadingState'),
+    trashErrorState: document.getElementById('trashErrorState'),
+    trashErrorMsg: document.getElementById('trashErrorMsg'),
+    trashRetryBtn: document.getElementById('trashRetryBtn'),
+    trashEmptyState: document.getElementById('trashEmptyState'),
+    trashList: document.getElementById('trashList'),
+    purgeModal: document.getElementById('purgeModal'),
+    purgeDesc: document.getElementById('purgeDesc'),
+    purgeForm: document.getElementById('purgeForm'),
+    purgeFeedback: document.getElementById('purgeFeedback'),
+    purgeAdminPass: document.getElementById('purgeAdminPass'),
+    purgeCancelBtn: document.getElementById('purgeCancelBtn'),
+    purgeConfirmBtn: document.getElementById('purgeConfirmBtn'),
     refreshLogsBtn: document.getElementById('refreshLogsBtn'),
     logsLoadingState: document.getElementById('logsLoadingState'),
     logsErrorState: document.getElementById('logsErrorState'),
@@ -814,23 +832,104 @@
     }
   }
 
+  async function loadTrash() {
+    if (!el.trashList) return;
+    el.trashLoadingState.classList.remove('hidden');
+    el.trashErrorState.classList.add('hidden');
+    el.trashEmptyState.classList.add('hidden');
+    el.trashList.innerHTML = '';
+
+    try {
+      const data = await apiFetch('/api/admin/trash', { method: 'GET' });
+      const items = Array.isArray(data.items) ? data.items : [];
+      state.trashItems = items;
+      el.trashLoadingState.classList.add('hidden');
+      if (!items.length) {
+        el.trashEmptyState.classList.remove('hidden');
+        return;
+      }
+
+      el.trashList.innerHTML = items.map((tx) => {
+        const isIn = tx.direction === 'IN';
+        const dirBadge = isIn
+          ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">IN</span>'
+          : '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800">OUT</span>';
+        const containersText = (tx.containers || [])
+          .map((c) => `${c.containerNumber || '-'} (${c.loadStatus || '-'} ${c.sizeFeet || ''})`)
+          .join(', ') || 'Tanpa kontainer';
+        return `
+          <article class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${dirBadge}
+                <span class="font-mono font-bold text-sm text-slate-900">${escapeHtml(tx.licensePlate)}</span>
+                <span class="text-xs font-mono text-slate-600">${escapeHtml(tx.shiftDate)} ${escapeHtml(tx.displayTime)} (${escapeHtml(tx.shiftType)})</span>
+              </div>
+              <div class="text-xs font-mono text-slate-800">${escapeHtml(containersText)}</div>
+              <div class="text-[11px] text-slate-500">
+                Petugas: ${escapeHtml(tx.officerName)} &bull; Dihapus oleh <strong class="text-red-700">${escapeHtml(tx.deletedBy)}</strong> (${escapeHtml(formatWibDateTime(tx.deletedAt))}) &bull; Sisa ${tx.remainingDays} hari
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-restore-tx="${escapeHtml(tx.id)}"
+                class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white"
+              >Pulihkan</button>
+              <button
+                type="button"
+                data-purge-tx="${escapeHtml(tx.id)}"
+                class="min-h-[38px] px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700"
+              >Hapus Permanen</button>
+            </div>
+          </article>
+        `;
+      }).join('');
+    } catch (err) {
+      el.trashLoadingState.classList.add('hidden');
+      el.trashErrorState.classList.remove('hidden');
+      el.trashErrorMsg.textContent = err.message || 'Gagal memuat Tempat Sampah.';
+    }
+  }
+
+  function openPurgeModal(tx) {
+    if (!tx || !el.purgeModal) return;
+    state.purgingTx = tx;
+    el.purgeDesc.textContent = `Transaksi ${tx.licensePlate} (${tx.shiftDate} ${tx.displayTime}) beserta foto terkait akan dihapus permanen dan tidak bisa dipulihkan lagi.`;
+    el.purgeAdminPass.value = '';
+    el.purgeFeedback.classList.add('hidden');
+    el.purgeModal.classList.remove('hidden');
+    el.purgeAdminPass.focus();
+  }
+
+  function closePurgeModal() {
+    if (!el.purgeModal) return;
+    el.purgeModal.classList.add('hidden');
+    state.purgingTx = null;
+  }
+
   function switchAdminTab(tab) {
     state.activeTab = tab;
     const isAcc = tab === 'accounts';
     const isRecap = tab === 'recap';
+    const isTrash = tab === 'trash';
     const isLogs = tab === 'logs';
     el.accountsPanel.classList.toggle('hidden', !isAcc);
     el.recapPanel.classList.toggle('hidden', !isRecap);
+    if (el.trashPanel) el.trashPanel.classList.toggle('hidden', !isTrash);
     if (el.logsPanel) el.logsPanel.classList.toggle('hidden', !isLogs);
 
     const activeCls = 'min-h-[42px] rounded-lg bg-harbor-900 text-white text-xs sm:text-sm font-bold transition-colors';
     const idleCls = 'min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors';
     el.tabAccountsBtn.className = isAcc ? activeCls : idleCls;
     el.tabRecapBtn.className = isRecap ? activeCls : idleCls;
+    if (el.tabTrashBtn) el.tabTrashBtn.className = isTrash ? activeCls : idleCls;
     if (el.tabLogsBtn) el.tabLogsBtn.className = isLogs ? activeCls : idleCls;
 
     if (isRecap && !state.recap) {
       applyRecapPreset('this_month');
+    } else if (isTrash) {
+      loadTrash();
     } else if (isLogs) {
       loadLoginLogs();
     }
@@ -986,7 +1085,76 @@
 
   el.tabAccountsBtn.addEventListener('click', () => switchAdminTab('accounts'));
   el.tabRecapBtn.addEventListener('click', () => switchAdminTab('recap'));
+  if (el.tabTrashBtn) el.tabTrashBtn.addEventListener('click', () => switchAdminTab('trash'));
   if (el.tabLogsBtn) el.tabLogsBtn.addEventListener('click', () => switchAdminTab('logs'));
+  if (el.refreshTrashBtn) el.refreshTrashBtn.addEventListener('click', loadTrash);
+  if (el.trashRetryBtn) el.trashRetryBtn.addEventListener('click', loadTrash);
+  if (el.trashList) {
+    el.trashList.addEventListener('click', async (e) => {
+      const restoreBtn = e.target.closest('[data-restore-tx]');
+      if (restoreBtn) {
+        const id = restoreBtn.getAttribute('data-restore-tx');
+        restoreBtn.disabled = true;
+        restoreBtn.textContent = 'Memulihkan...';
+        try {
+          const res = await apiFetch(`/api/admin/trash/${encodeURIComponent(id)}/restore`, {
+            method: 'POST',
+            body: '{}',
+          });
+          showToast(`Transaksi ${res.licensePlate || ''} berhasil dipulihkan.`);
+          await loadTrash();
+        } catch (err) {
+          showToast(err.message || 'Gagal memulihkan transaksi.');
+          restoreBtn.disabled = false;
+          restoreBtn.textContent = 'Pulihkan';
+        }
+        return;
+      }
+      const purgeBtn = e.target.closest('[data-purge-tx]');
+      if (purgeBtn) {
+        const id = purgeBtn.getAttribute('data-purge-tx');
+        const target = state.trashItems.find((t) => t.id === id);
+        if (target) openPurgeModal(target);
+      }
+    });
+  }
+  if (el.purgeCancelBtn) el.purgeCancelBtn.addEventListener('click', closePurgeModal);
+  if (el.purgeModal) {
+    el.purgeModal.addEventListener('click', (e) => {
+      if (e.target === el.purgeModal) closePurgeModal();
+    });
+  }
+  if (el.purgeForm) {
+    el.purgeForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.purgingTx) return;
+      el.purgeFeedback.classList.add('hidden');
+      const adminPassword = el.purgeAdminPass.value;
+      if (!adminPassword) {
+        el.purgeFeedback.textContent = 'Kata sandi Admin Anda wajib diisi.';
+        el.purgeFeedback.classList.remove('hidden');
+        return;
+      }
+      el.purgeConfirmBtn.disabled = true;
+      el.purgeConfirmBtn.textContent = 'Menghapus...';
+      try {
+        const target = state.purgingTx;
+        await apiFetch(`/api/admin/trash/${encodeURIComponent(target.id)}/purge`, {
+          method: 'POST',
+          body: JSON.stringify({ adminPassword }),
+        });
+        closePurgeModal();
+        showToast(`Transaksi ${target.licensePlate} dihapus permanen.`);
+        await loadTrash();
+      } catch (err) {
+        el.purgeFeedback.textContent = err.message || 'Gagal menghapus permanen.';
+        el.purgeFeedback.classList.remove('hidden');
+      } finally {
+        el.purgeConfirmBtn.disabled = false;
+        el.purgeConfirmBtn.textContent = 'Hapus Permanen';
+      }
+    });
+  }
   if (el.refreshLogsBtn) el.refreshLogsBtn.addEventListener('click', loadLoginLogs);
   if (el.logsRetryBtn) el.logsRetryBtn.addEventListener('click', loadLoginLogs);
   el.presetAllBtn.addEventListener('click', () => applyRecapPreset('all'));
@@ -1179,6 +1347,7 @@
     if (e.key === 'Escape') {
       if (!el.userModal.classList.contains('hidden')) closeUserModal();
       if (!el.deleteModal.classList.contains('hidden')) closeDeleteModal();
+      if (el.purgeModal && !el.purgeModal.classList.contains('hidden')) closePurgeModal();
     }
   });
 

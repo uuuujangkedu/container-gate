@@ -40,9 +40,11 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -124,6 +126,14 @@ private data class ConfirmPhotoSnapshot(
     val rawOcrPlate: String?,
     val containerDrafts: List<ContainerDraft>,
     val actionLabel: String
+)
+
+private data class ContainerOcrSuggestion(
+    val containerNumber: String,
+    val isoCode: String,
+    val sizeFeet: String,
+    val containerType: String,
+    val isIsoValid: Boolean
 )
 
 data class ConfirmTransactionInput(
@@ -247,6 +257,8 @@ fun ConfirmTransactionScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
     val undoHistory = remember { mutableStateListOf<ConfirmPhotoSnapshot>() }
+    var pendingPlateSuggestion by remember { mutableStateOf<String?>(null) }
+    val pendingContainerSuggestions = remember { mutableStateMapOf<Int, ContainerOcrSuggestion>() }
 
     fun pushUndoSnapshot(actionLabel: String) {
         undoHistory.add(
@@ -271,7 +283,154 @@ fun ConfirmTransactionScreen(
         rawOcrPlate = snap.rawOcrPlate
         containerDrafts.clear()
         containerDrafts.addAll(snap.containerDrafts.map { it.copy() })
+        pendingPlateSuggestion = null
+        pendingContainerSuggestions.clear()
         Toast.makeText(context, "Dibatalkan: ${snap.actionLabel}", Toast.LENGTH_SHORT).show()
+    }
+
+    suspend fun resolvePhotoFileForOcr(path: String): File? {
+        if (path.isBlank()) return null
+        if (!SyncApiService.isRemotePhotoUrl(path)) {
+            val local = File(path)
+            return if (local.exists()) local else null
+        }
+        val tmp = File(context.cacheDir, "ocr_remote_${path.hashCode().toUInt()}.jpg")
+        if (tmp.exists() && tmp.length() > 0L) return tmp
+        val ok = repository.downloadPhotoForOcr(path, tmp)
+        return if (ok) tmp else null
+    }
+
+    fun applySmartTruckOcr(detectedPlate: String?, isExplicitRescan: Boolean) {
+        val clean = detectedPlate?.uppercase()?.replace(Regex("\\s+"), "").orEmpty()
+        if (clean.isBlank()) {
+            if (isExplicitRescan) {
+                Toast.makeText(context, "OCR belum berhasil membaca nopol dari foto ini.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Foto truk diperbarui dari galeri.", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        rawOcrPlate = clean
+        val isEditingExistingWithText = existing != null && licensePlate.isNotBlank() && licensePlate != clean
+        if (isEditingExistingWithText) {
+            pendingPlateSuggestion = clean
+            Toast.makeText(context, "Saran OCR nopol tersedia: $clean (ketuk Pakai).", Toast.LENGTH_SHORT).show()
+        } else {
+            if (isExplicitRescan && licensePlate != clean) {
+                pushUndoSnapshot("Baca Ulang Nopol")
+            }
+            licensePlate = clean
+            pendingPlateSuggestion = null
+            Toast.makeText(context, "Nopol terbaca: $clean", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun applySmartContainerOcr(
+        idx: Int,
+        ocrNum: String?,
+        ocrIso: String?,
+        ocrSize: String,
+        ocrType: String,
+        ocrValid: Boolean,
+        isExplicitRescan: Boolean
+    ) {
+        if (idx !in containerDrafts.indices) return
+        val current = containerDrafts[idx]
+        val cleanNum = ocrNum?.uppercase()?.replace(Regex("\\s+"), "").orEmpty()
+        val cleanIso = ocrIso?.uppercase()?.replace(Regex("\\s+"), "").orEmpty()
+        if (cleanNum.isBlank() && cleanIso.isBlank()) {
+            if (isExplicitRescan) {
+                Toast.makeText(context, "OCR belum berhasil membaca kontainer ${idx + 1}.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Foto kontainer ${idx + 1} diperbarui dari galeri.", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
+        val nextNum = cleanNum.ifBlank { current.containerNumber }
+        val nextIso = cleanIso.ifBlank { current.isoCode }
+        val nextSize = if (cleanIso.isNotBlank()) ocrSize else current.sizeFeet
+        val nextType = if (cleanIso.isNotBlank()) ocrType else current.containerType
+        val nextValid = if (cleanNum.isNotBlank()) ocrValid else current.isIsoValid
+
+        val differsFromExisting = existing != null &&
+            current.containerNumber.isNotBlank() &&
+            (nextNum != current.containerNumber || (cleanIso.isNotBlank() && nextIso != current.isoCode))
+
+        if (differsFromExisting) {
+            pendingContainerSuggestions[idx] = ContainerOcrSuggestion(
+                containerNumber = nextNum,
+                isoCode = nextIso,
+                sizeFeet = nextSize,
+                containerType = nextType,
+                isIsoValid = nextValid
+            )
+            Toast.makeText(context, "Saran OCR Kontainer ${idx + 1}: $nextNum (ketuk Pakai).", Toast.LENGTH_SHORT).show()
+        } else {
+            if (isExplicitRescan && (nextNum != current.containerNumber || nextIso != current.isoCode)) {
+                pushUndoSnapshot("Baca Ulang Kontainer ${idx + 1}")
+            }
+            containerDrafts[idx] = current.copy(
+                containerNumber = nextNum,
+                isoCode = nextIso,
+                sizeFeet = nextSize,
+                containerType = nextType,
+                isIsoValid = nextValid,
+                rawOcrContainer = cleanNum.takeIf { it.isNotBlank() } ?: current.rawOcrContainer,
+                rawOcrIso = cleanIso.takeIf { it.isNotBlank() } ?: current.rawOcrIso
+            )
+            pendingContainerSuggestions.remove(idx)
+            val msg = if (cleanNum.isNotBlank()) {
+                "Kontainer ${idx + 1} terbaca: $cleanNum"
+            } else {
+                "ISO Kontainer ${idx + 1} terbaca: $cleanIso"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun rescanTruckPhoto() {
+        if (isScanningGallery || truckPhotoPath.isBlank()) return
+        isScanningGallery = true
+        scope.launch {
+            val file = resolvePhotoFileForOcr(truckPhotoPath)
+            if (file == null) {
+                isScanningGallery = false
+                Toast.makeText(context, "Foto truk tidak dapat dimuat untuk OCR.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
+            val ocrRes = runCatching { ocrProcessor.scanLicensePlate(file, knownPlates) }.getOrNull()
+            isScanningGallery = false
+            applySmartTruckOcr(ocrRes?.licensePlate, isExplicitRescan = true)
+        }
+    }
+
+    fun rescanContainerPhoto(idx: Int) {
+        if (isScanningGallery || idx !in containerDrafts.indices) return
+        val path = containerDrafts[idx].containerPhotoPath
+        if (path.isBlank()) return
+        isScanningGallery = true
+        scope.launch {
+            val file = resolvePhotoFileForOcr(path)
+            if (file == null) {
+                isScanningGallery = false
+                Toast.makeText(context, "Foto kontainer ${idx + 1} tidak dapat dimuat untuk OCR.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
+            val ocrRes = runCatching { ocrProcessor.scanContainer(file, learnedPrefixes) }.getOrNull()
+            isScanningGallery = false
+            applySmartContainerOcr(
+                idx = idx,
+                ocrNum = ocrRes?.containerNumber,
+                ocrIso = ocrRes?.isoCode,
+                ocrSize = ocrRes?.sizeFeet ?: containerDrafts[idx].sizeFeet,
+                ocrType = ocrRes?.containerType ?: containerDrafts[idx].containerType,
+                ocrValid = ocrRes?.isIsoValid ?: false,
+                isExplicitRescan = true
+            )
+        }
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -302,43 +461,25 @@ fun ConfirmTransactionScreen(
                     truckPhotoPath = file.absolutePath
                     val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
                     val ocrRes = runCatching { ocrProcessor.scanLicensePlate(file, knownPlates) }.getOrNull()
-                    if (!ocrRes?.licensePlate.isNullOrBlank()) {
-                        licensePlate = ocrRes!!.licensePlate
-                        rawOcrPlate = ocrRes.licensePlate
-                        Toast.makeText(context, "Nopol terbaca: ${ocrRes.licensePlate}", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, "Foto truk diperbarui dari galeri.", Toast.LENGTH_SHORT).show()
-                    }
+                    applySmartTruckOcr(ocrRes?.licensePlate, isExplicitRescan = false)
                 }
 
                 is GalleryTarget.Container -> {
                     val idx = target.index
                     if (idx in containerDrafts.indices) {
                         pushUndoSnapshot("Ganti Foto Kontainer ${idx + 1}")
-                        val current = containerDrafts[idx]
+                        containerDrafts[idx] = containerDrafts[idx].copy(containerPhotoPath = file.absolutePath)
                         val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
                         val ocrRes = runCatching { ocrProcessor.scanContainer(file, learnedPrefixes) }.getOrNull()
-                        containerDrafts[idx] = current.copy(
-                            containerPhotoPath = file.absolutePath,
-                            containerNumber = ocrRes?.containerNumber?.ifBlank { current.containerNumber }
-                                ?: current.containerNumber,
-                            isoCode = ocrRes?.isoCode?.ifBlank { current.isoCode } ?: current.isoCode,
-                            sizeFeet = if (!ocrRes?.isoCode.isNullOrBlank()) ocrRes!!.sizeFeet else current.sizeFeet,
-                            containerType = if (!ocrRes?.isoCode.isNullOrBlank()) ocrRes!!.containerType else current.containerType,
-                            isIsoValid = if (!ocrRes?.containerNumber.isNullOrBlank()) {
-                                ocrRes!!.isIsoValid
-                            } else {
-                                current.isIsoValid
-                            },
-                            rawOcrContainer = ocrRes?.containerNumber?.takeIf { it.isNotBlank() } ?: current.rawOcrContainer,
-                            rawOcrIso = ocrRes?.isoCode?.takeIf { it.isNotBlank() } ?: current.rawOcrIso
+                        applySmartContainerOcr(
+                            idx = idx,
+                            ocrNum = ocrRes?.containerNumber,
+                            ocrIso = ocrRes?.isoCode,
+                            ocrSize = ocrRes?.sizeFeet ?: containerDrafts[idx].sizeFeet,
+                            ocrType = ocrRes?.containerType ?: containerDrafts[idx].containerType,
+                            ocrValid = ocrRes?.isIsoValid ?: false,
+                            isExplicitRescan = false
                         )
-                        val msg = if (!ocrRes?.containerNumber.isNullOrBlank()) {
-                            "Kontainer ${idx + 1} terbaca: ${ocrRes!!.containerNumber}"
-                        } else {
-                            "Foto kontainer ${idx + 1} diperbarui dari galeri."
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -403,14 +544,17 @@ fun ConfirmTransactionScreen(
             }
 
             if (0 in touchedSlots) {
-                val p = truckPhotoPath
-                if (p.isNotBlank() && !SyncApiService.isRemotePhotoUrl(p)) {
-                    val f = File(p)
-                    if (f.exists()) {
-                        val ocrRes = runCatching { ocrProcessor.scanLicensePlate(f, knownPlates) }.getOrNull()
-                        if (!ocrRes?.licensePlate.isNullOrBlank()) {
-                            licensePlate = ocrRes!!.licensePlate
-                            rawOcrPlate = ocrRes.licensePlate
+                val f = resolvePhotoFileForOcr(truckPhotoPath)
+                if (f != null) {
+                    val ocrRes = runCatching { ocrProcessor.scanLicensePlate(f, knownPlates) }.getOrNull()
+                    if (!ocrRes?.licensePlate.isNullOrBlank()) {
+                        val clean = ocrRes!!.licensePlate
+                        rawOcrPlate = clean
+                        if (existing != null && licensePlate.isNotBlank() && licensePlate != clean) {
+                            pendingPlateSuggestion = clean
+                        } else {
+                            licensePlate = clean
+                            pendingPlateSuggestion = null
                         }
                     }
                 }
@@ -421,21 +565,34 @@ fun ConfirmTransactionScreen(
                 val cIdx = slotIdx - 1
                 if (cIdx !in containerDrafts.indices) continue
                 val current = containerDrafts[cIdx]
-                val p = current.containerPhotoPath
-                if (p.isNotBlank() && !SyncApiService.isRemotePhotoUrl(p)) {
-                    val f = File(p)
-                    if (f.exists()) {
-                        val ocrRes = runCatching { ocrProcessor.scanContainer(f, learnedPrefixes) }.getOrNull()
-                        if (ocrRes != null && (ocrRes.containerNumber.isNotBlank() || !ocrRes.isoCode.isNullOrBlank())) {
+                val f = resolvePhotoFileForOcr(current.containerPhotoPath)
+                if (f != null) {
+                    val ocrRes = runCatching { ocrProcessor.scanContainer(f, learnedPrefixes) }.getOrNull()
+                    if (ocrRes != null && (ocrRes.containerNumber.isNotBlank() || !ocrRes.isoCode.isNullOrBlank())) {
+                        val nextNum = ocrRes.containerNumber.ifBlank { current.containerNumber }
+                        val nextIso = ocrRes.isoCode?.ifBlank { current.isoCode } ?: current.isoCode
+                        val nextSize = if (!ocrRes.isoCode.isNullOrBlank()) ocrRes.sizeFeet else current.sizeFeet
+                        val nextType = if (!ocrRes.isoCode.isNullOrBlank()) ocrRes.containerType else current.containerType
+                        val nextValid = if (ocrRes.containerNumber.isNotBlank()) ocrRes.isIsoValid else current.isIsoValid
+                        if (existing != null && current.containerNumber.isNotBlank() && nextNum != current.containerNumber) {
+                            pendingContainerSuggestions[cIdx] = ContainerOcrSuggestion(
+                                containerNumber = nextNum,
+                                isoCode = nextIso,
+                                sizeFeet = nextSize,
+                                containerType = nextType,
+                                isIsoValid = nextValid
+                            )
+                        } else {
                             containerDrafts[cIdx] = current.copy(
-                                containerNumber = ocrRes.containerNumber.ifBlank { current.containerNumber },
-                                isoCode = ocrRes.isoCode?.ifBlank { current.isoCode } ?: current.isoCode,
-                                sizeFeet = if (!ocrRes.isoCode.isNullOrBlank()) ocrRes.sizeFeet else current.sizeFeet,
-                                containerType = if (!ocrRes.isoCode.isNullOrBlank()) ocrRes.containerType else current.containerType,
-                                isIsoValid = if (ocrRes.containerNumber.isNotBlank()) ocrRes.isIsoValid else current.isIsoValid,
+                                containerNumber = nextNum,
+                                isoCode = nextIso,
+                                sizeFeet = nextSize,
+                                containerType = nextType,
+                                isIsoValid = nextValid,
                                 rawOcrContainer = ocrRes.containerNumber.takeIf { it.isNotBlank() } ?: current.rawOcrContainer,
                                 rawOcrIso = ocrRes.isoCode?.takeIf { it.isNotBlank() } ?: current.rawOcrIso
                             )
+                            pendingContainerSuggestions.remove(cIdx)
                         }
                     }
                 }
@@ -849,19 +1006,33 @@ fun ConfirmTransactionScreen(
                             fontSize = 14.sp,
                             color = GateColors.InkPrimary
                         )
-                        OutlinedButton(
-                            onClick = { pickFromGallery(GalleryTarget.Truck) },
-                            enabled = !isScanningGallery,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = if (truckPhotoPath.isNotBlank()) "Ganti Galeri" else "Upload Galeri",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (hasDisplayablePhoto(truckPhotoPath)) {
+                                OutlinedButton(
+                                    onClick = { rescanTruckPhoto() },
+                                    enabled = !isScanningGallery,
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Baca Ulang", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { pickFromGallery(GalleryTarget.Truck) },
+                                enabled = !isScanningGallery,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (truckPhotoPath.isNotBlank()) "Ganti Galeri" else "Upload Galeri",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
 
@@ -920,6 +1091,55 @@ fun ConfirmTransactionScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    val plateSug = pendingPlateSuggestion
+                    if (!plateSug.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(GateColors.CobaltBg, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Saran OCR baru: $plateSug",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = GateColors.CobaltText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        pushUndoSnapshot("Pakai Saran OCR Nopol")
+                                        licensePlate = plateSug
+                                        pendingPlateSuggestion = null
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text("Pakai", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                IconButton(
+                                    onClick = { pendingPlateSuggestion = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Abaikan saran OCR",
+                                        tint = GateColors.InkSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -973,6 +1193,18 @@ fun ConfirmTransactionScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                if (hasDisplayablePhoto(draft.containerPhotoPath)) {
+                                    OutlinedButton(
+                                        onClick = { rescanContainerPhoto(index) },
+                                        enabled = !isScanningGallery,
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("OCR", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                                 OutlinedButton(
                                     onClick = { pickFromGallery(GalleryTarget.Container(index)) },
                                     enabled = !isScanningGallery,
@@ -989,12 +1221,75 @@ fun ConfirmTransactionScreen(
                                 }
                                 if (containerDrafts.size > 1) {
                                     IconButton(
-                                        onClick = { containerDrafts.removeAt(index) }
+                                        onClick = {
+                                            pushUndoSnapshot("Hapus Kontainer ${index + 1}")
+                                            pendingContainerSuggestions.remove(index)
+                                            containerDrafts.removeAt(index)
+                                        }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Delete,
                                             contentDescription = "Hapus kontainer ${index + 1}",
                                             tint = GateColors.DangerText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val ctrSug = pendingContainerSuggestions[index]
+                        if (ctrSug != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(GateColors.CobaltBg, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val sugText = buildString {
+                                    append("Saran OCR: ${ctrSug.containerNumber}")
+                                    if (ctrSug.isoCode.isNotBlank()) append(" (${ctrSug.isoCode})")
+                                }
+                                Text(
+                                    text = sugText,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = GateColors.CobaltText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            pushUndoSnapshot("Pakai Saran OCR Kontainer ${index + 1}")
+                                            containerDrafts[index] = draft.copy(
+                                                containerNumber = ctrSug.containerNumber,
+                                                isoCode = ctrSug.isoCode,
+                                                sizeFeet = ctrSug.sizeFeet,
+                                                containerType = ctrSug.containerType,
+                                                isIsoValid = ctrSug.isIsoValid
+                                            )
+                                            pendingContainerSuggestions.remove(index)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text("Pakai", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(
+                                        onClick = { pendingContainerSuggestions.remove(index) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Abaikan saran OCR",
+                                            tint = GateColors.InkSecondary,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }

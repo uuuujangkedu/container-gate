@@ -143,7 +143,7 @@
 
     <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-5 space-y-4">
       <!-- Tab Navigation -->
-      <nav aria-label="Menu Admin" class="bg-white rounded-xl border border-slate-200 p-1.5 grid grid-cols-3 gap-1.5">
+      <nav aria-label="Menu Admin" class="bg-white rounded-xl border border-slate-200 p-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
         <button
           id="tabAccountsBtn"
           type="button"
@@ -157,6 +157,13 @@
           class="min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors"
         >
           Rekap Shift
+        </button>
+        <button
+          id="tabTrashBtn"
+          type="button"
+          class="min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors"
+        >
+          Tempat Sampah
         </button>
         <button
           id="tabLogsBtn"
@@ -351,7 +358,28 @@
         </section>
       </div>
 
-      <!-- TAB 3: RIWAYAT LOGIN -->
+      <!-- TAB 3: TEMPAT SAMPAH (SOFT DELETE & RESTORE) -->
+      <div id="trashPanel" class="hidden space-y-4">
+        <section class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Tempat Sampah Transaksi (Simpan 30 Hari)</h2>
+            <p class="text-xs text-slate-500">Transaksi yang dihapus dari Android atau Papan Planner disimpan 30 hari di sini. Klik <strong>Pulihkan</strong> untuk mengembalikan ke semua perangkat.</p>
+          </div>
+          <button id="refreshTrashBtn" type="button" class="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Muat Ulang</button>
+        </section>
+
+        <section class="space-y-2" aria-label="Daftar transaksi di Tempat Sampah">
+          <div id="trashLoadingState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">Memuat Tempat Sampah...</div>
+          <div id="trashErrorState" role="alert" class="hidden bg-white rounded-xl border border-red-200 p-6 text-center space-y-3">
+            <p id="trashErrorMsg" class="text-sm text-red-700 font-medium"></p>
+            <button id="trashRetryBtn" type="button" class="min-h-[40px] px-4 py-2 rounded-lg bg-harbor-900 text-white text-xs font-semibold">Coba Lagi</button>
+          </div>
+          <div id="trashEmptyState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">Tempat Sampah kosong. Tidak ada transaksi terhapus.</div>
+          <div id="trashList" class="space-y-2"></div>
+        </section>
+      </div>
+
+      <!-- TAB 4: RIWAYAT LOGIN -->
       <div id="logsPanel" class="hidden space-y-4">
         <section class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -468,9 +496,39 @@
     </div>
   </div>
 
+  <!-- PERMANENT PURGE TRASH MODAL -->
+  <div
+    id="purgeModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="purgeModalTitle"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+  >
+    <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200">
+        <h2 id="purgeModalTitle" class="text-base font-bold text-slate-900">Hapus Permanen Transaksi?</h2>
+      </div>
+      <form id="purgeForm" class="p-5 space-y-3.5" novalidate>
+        <p id="purgeDesc" class="text-sm text-slate-700"></p>
+        <div id="purgeFeedback" role="alert" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-medium bg-red-50 text-red-800 border border-red-200"></div>
+        <div>
+          <label for="purgeAdminPass" class="block text-xs font-semibold text-slate-800 mb-1">Verifikasi Kata Sandi Admin Anda (wajib)</label>
+          <div class="relative">
+            <input id="purgeAdminPass" type="password" required autocomplete="current-password" placeholder="Masukkan kata sandi akun Anda" class="w-full min-h-[44px] rounded-lg border border-slate-300 pl-3 pr-16 py-2 text-sm text-slate-900" />
+            <button type="button" data-toggle-pass="purgeAdminPass" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900">Lihat</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button id="purgeCancelBtn" type="button" class="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Batal</button>
+          <button id="purgeConfirmBtn" type="submit" class="min-h-[42px] px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white disabled:opacity-60">Hapus Permanen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- TOAST -->
   <div id="toastBanner" role="status" aria-live="polite" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"></div>
 
-  <script src="./admin.js?v=13"></script>
+  <script src="./admin.js?v=14"></script>
 </body>
 </html>

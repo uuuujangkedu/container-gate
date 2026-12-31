@@ -18,6 +18,11 @@
     reloadTimer: null,
     deferredInstallPrompt: null,
     pendingDeleteTxId: null,
+    undoDelete: {
+      txId: null,
+      plate: '',
+      timer: null,
+    },
     editingTxId: null,
     editContainers: [],
     deletedContainerIds: [],
@@ -55,6 +60,9 @@
     loginAlertBanner: document.getElementById('loginAlertBanner'),
     loginAlertText: document.getElementById('loginAlertText'),
     loginAlertDismissBtn: document.getElementById('loginAlertDismissBtn'),
+    undoDeleteBar: document.getElementById('undoDeleteBar'),
+    undoDeleteText: document.getElementById('undoDeleteText'),
+    undoDeleteBtn: document.getElementById('undoDeleteBtn'),
     aksiColHeader: document.getElementById('aksiColHeader'),
     refreshBtn: document.getElementById('refreshBtn'),
     exportCsvBtn: document.getElementById('exportCsvBtn'),
@@ -843,6 +851,7 @@
     try {
       const [transactions, containers] = await Promise.all([
         pb.collection('gate_transactions').getFullList({
+          filter: 'deleted_at = ""',
           sort: '-created',
           batch: 200,
         }),
@@ -858,7 +867,8 @@
         byTx.get(c.transaction).push(c);
       }
 
-      state.transactions = transactions;
+      const pendingHideId = state.undoDelete.txId;
+      state.transactions = transactions.filter((t) => !t.deleted_at && t.id !== pendingHideId);
       state.containersByTx = byTx;
       renderBoard();
     } catch (err) {
@@ -1378,24 +1388,78 @@
       : 'rounded-lg border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-xs font-medium';
   }
 
+  async function commitTrashTransaction(txId, plate) {
+    if (!txId) return;
+    try {
+      const res = await fetch(`${window.location.origin}/api/transactions/${encodeURIComponent(txId)}/trash`, {
+        method: 'POST',
+        headers: {
+          Authorization: pb.authStore.token,
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || `HTTP ${res.status}`);
+      }
+      showToast(`Transaksi ${plate || ''} dipindahkan ke Tempat Sampah (30 hari).`.trim());
+    } catch (err) {
+      showToast(`Gagal menghapus: ${err?.message || 'Coba lagi'}`);
+      await loadAllData({ silent: true });
+    }
+  }
+
+  function undoScheduledDelete() {
+    if (!state.undoDelete.txId) return;
+    clearTimeout(state.undoDelete.timer);
+    const plate = state.undoDelete.plate;
+    state.undoDelete.txId = null;
+    state.undoDelete.plate = '';
+    state.undoDelete.timer = null;
+    if (el.undoDeleteBar) el.undoDeleteBar.classList.add('hidden');
+    loadAllData({ silent: true });
+    showToast(`Penghapusan ${plate || 'transaksi'} dibatalkan.`);
+  }
+
   async function confirmDeleteTransaction() {
     const txId = state.pendingDeleteTxId;
     if (!txId) return;
-    el.deleteConfirmBtn.disabled = true;
-    el.deleteConfirmBtn.textContent = 'Menghapus...';
-    try {
-      await pb.collection('gate_transactions').delete(txId);
-      state.transactions = state.transactions.filter((t) => t.id !== txId);
-      state.containersByTx.delete(txId);
-      closeDeleteModal();
-      renderBoard();
-      showToast('Transaksi berhasil dihapus.');
-    } catch (err) {
-      showToast(`Gagal menghapus: ${err?.message || 'Coba lagi'}`);
-    } finally {
-      el.deleteConfirmBtn.disabled = false;
-      el.deleteConfirmBtn.textContent = 'Ya, Hapus';
+    const tx = state.transactions.find((t) => t.id === txId);
+    const plate = tx ? compactCode(tx.license_plate) : '';
+    closeDeleteModal();
+
+    // If another delete was pending undo, finalize it immediately first
+    if (state.undoDelete.txId) {
+      clearTimeout(state.undoDelete.timer);
+      const prevId = state.undoDelete.txId;
+      const prevPlate = state.undoDelete.plate;
+      state.undoDelete.txId = null;
+      state.undoDelete.plate = '';
+      state.undoDelete.timer = null;
+      commitTrashTransaction(prevId, prevPlate);
     }
+
+    // Hide immediately from board and give 6 seconds to Undo
+    state.transactions = state.transactions.filter((t) => t.id !== txId);
+    renderBoard();
+
+    state.undoDelete.txId = txId;
+    state.undoDelete.plate = plate;
+    if (el.undoDeleteText) {
+      el.undoDeleteText.textContent = plate ? `Transaksi ${plate} dihapus` : 'Transaksi dihapus';
+    }
+    if (el.undoDeleteBar) el.undoDeleteBar.classList.remove('hidden');
+
+    state.undoDelete.timer = setTimeout(() => {
+      const targetId = state.undoDelete.txId;
+      const targetPlate = state.undoDelete.plate;
+      state.undoDelete.txId = null;
+      state.undoDelete.plate = '';
+      state.undoDelete.timer = null;
+      if (el.undoDeleteBar) el.undoDeleteBar.classList.add('hidden');
+      commitTrashTransaction(targetId, targetPlate);
+    }, 6000);
   }
 
   function csvEscape(value) {
@@ -1973,6 +2037,9 @@
     el.loginAlertDismissBtn.addEventListener('click', () => {
       el.loginAlertBanner.classList.add('hidden');
     });
+  }
+  if (el.undoDeleteBtn) {
+    el.undoDeleteBtn.addEventListener('click', undoScheduledDelete);
   }
   el.retryLoadBtn.addEventListener('click', () => loadAllData());
   el.exportCsvBtn.addEventListener('click', openExportModal);

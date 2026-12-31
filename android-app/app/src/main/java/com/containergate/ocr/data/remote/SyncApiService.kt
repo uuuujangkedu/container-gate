@@ -420,14 +420,15 @@ class SyncApiService {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = serverUrl.trim().trimEnd('/')
+            // Soft-delete into Tempat Sampah (retains record & photos for 30 days so Admin can restore)
             val request = Request.Builder()
-                .url("$baseUrl/api/collections/gate_transactions/records/$remoteRecordId")
+                .url("$baseUrl/api/transactions/$remoteRecordId/trash")
                 .header("Authorization", authToken)
-                .delete()
+                .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
             client.newCall(request).execute().use { response ->
-                // 204/200 deleted, 404 already gone on server
+                // 200 trashed, 404 already gone on server
                 if (!response.isSuccessful && response.code != 404) {
                     val bodyStr = response.body?.string().orEmpty()
                     throw IllegalStateException(
@@ -436,6 +437,26 @@ class SyncApiService {
                 }
             }
         }
+    }
+
+    suspend fun downloadPhotoToFile(
+        photoUrl: String,
+        authToken: String,
+        targetFile: File
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val reqBuilder = Request.Builder().url(photoUrl).get()
+            if (authToken.isNotBlank()) {
+                reqBuilder.header("Authorization", authToken)
+            }
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching false
+                val bytes = response.body?.bytes() ?: return@runCatching false
+                targetFile.parentFile?.mkdirs()
+                targetFile.writeBytes(bytes)
+                targetFile.exists() && targetFile.length() > 0L
+            }
+        }.getOrDefault(false)
     }
 
     /**
@@ -455,9 +476,9 @@ class SyncApiService {
             val safeNext = nextDate.replace("'", "")
 
             val pbFilter = if (shiftType == ShiftType.MALAM) {
-                "(shift_date='$safeDate'||shift_date='$safeNext')&&shift_type='MALAM'"
+                "(shift_date='$safeDate'||shift_date='$safeNext')&&shift_type='MALAM'&&deleted_at=''"
             } else {
-                "shift_date='$safeDate'&&shift_type='PAGI'"
+                "shift_date='$safeDate'&&shift_type='PAGI'&&deleted_at=''"
             }
 
             val rawTxObjects = fetchAllPages(

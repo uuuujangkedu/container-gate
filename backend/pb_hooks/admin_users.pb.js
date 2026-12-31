@@ -370,6 +370,7 @@ routerAdd(
     const filteredTx = [];
     for (let i = 0; i < txRecords.length; i++) {
       const rec = txRecords[i];
+      if (String(rec.getString("deleted_at") || "").trim()) continue;
       const actualDate = String(rec.getString("shift_date") || "").trim();
       const displayTime = String(rec.getString("display_time") || "").trim();
       const hour = parseInt(displayTime.split(":")[0], 10);

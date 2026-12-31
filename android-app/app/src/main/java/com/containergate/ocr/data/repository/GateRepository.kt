@@ -495,6 +495,11 @@ class GateRepository(
         )
     }
 
+    suspend fun downloadPhotoForOcr(photoUrl: String, targetFile: File): Boolean {
+        val token = sessionPreferences.getCurrent().authToken
+        return syncApiService.downloadPhotoToFile(photoUrl, token, targetFile)
+    }
+
     suspend fun getSyncedLocalPhotoCacheStats(): LocalPhotoCacheStats = withContext(Dispatchers.IO) {
         val synced = dao.getAllSyncedTransactions()
         val seenPaths = HashSet<String>()
