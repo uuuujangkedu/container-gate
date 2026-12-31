@@ -39,6 +39,11 @@ class AppUpdateManager(private val context: Context) {
         .followRedirects(true)
         .build()
 
+    private val noRedirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     @Volatile
     private var cachedEtag: String? = null
 
@@ -49,71 +54,118 @@ class AppUpdateManager(private val context: Context) {
         currentVersionName: String = BuildConfig.VERSION_NAME
     ): Result<AppReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val reqBuilder = Request.Builder()
-                .url(RELEASES_API_URL)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "ContainerGateOCR-Android/$currentVersionName")
-                .get()
+            // Primary: GitHub web redirect (/releases/latest) — immune to api.github.com 60 req/hr 403 rate limit
+            val viaRedirect = runCatching { checkViaLatestRedirect(currentVersionName) }.getOrNull()
+            if (viaRedirect != null) {
+                return@runCatching viaRedirect
+            }
+            // Fallback: GitHub REST API (ETag-cached)
+            checkViaGitHubApi(currentVersionName)
+        }
+    }
 
-            cachedEtag?.takeIf { it.isNotBlank() }?.let { etag ->
-                reqBuilder.header("If-None-Match", etag)
+    private fun checkViaLatestRedirect(currentVersionName: String): AppReleaseInfo? {
+        val headReq = Request.Builder()
+            .url(LATEST_RELEASE_WEB_URL)
+            .header("User-Agent", "ContainerGateOCR-Android/$currentVersionName")
+            .head()
+            .build()
+
+        val tag = noRedirectClient.newCall(headReq).execute().use { response ->
+            val location = response.header("Location")
+            extractTagFromReleaseLocation(location)
+        } ?: return null
+
+        val apkName = "containergate-ocr-$tag.apk"
+        val apkUrl = "$RELEASE_DOWNLOAD_BASE/$tag/$apkName"
+
+        val apkHeadReq = Request.Builder()
+            .url(apkUrl)
+            .header("User-Agent", "ContainerGateOCR-Android/$currentVersionName")
+            .head()
+            .build()
+
+        val apkSize = client.newCall(apkHeadReq).execute().use { res ->
+            if (!res.isSuccessful) return null
+            res.header("Content-Length")?.toLongOrNull() ?: 0L
+        }
+
+        return AppReleaseInfo(
+            tagName = tag,
+            title = "ContainerGate OCR $tag",
+            notes = "Pembaruan $tag tersedia untuk dipasang.",
+            apkDownloadUrl = apkUrl,
+            apkFileName = apkName,
+            apkSizeBytes = apkSize,
+            isUpdateAvailable = isRemoteNewer(currentVersionName, tag)
+        )
+    }
+
+    private fun checkViaGitHubApi(currentVersionName: String): AppReleaseInfo? {
+        val reqBuilder = Request.Builder()
+            .url(RELEASES_API_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "ContainerGateOCR-Android/$currentVersionName")
+            .get()
+
+        cachedEtag?.takeIf { it.isNotBlank() }?.let { etag ->
+            reqBuilder.header("If-None-Match", etag)
+        }
+
+        client.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 304) {
+                val cached = cachedRelease ?: return null
+                return cached.copy(
+                    isUpdateAvailable = isRemoteNewer(currentVersionName, cached.tagName)
+                )
             }
 
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (response.code == 304) {
-                    val cached = cachedRelease ?: return@runCatching null
-                    return@runCatching cached.copy(
-                        isUpdateAvailable = isRemoteNewer(currentVersionName, cached.tagName)
-                    )
-                }
-
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Gagal memeriksa rilis (HTTP ${response.code})")
-                }
-                val etag = response.header("ETag")
-                val releases = JSONArray(body)
-                for (i in 0 until releases.length()) {
-                    val release = releases.getJSONObject(i)
-                    if (release.optBoolean("draft", false)) continue
-
-                    val assets = release.optJSONArray("assets") ?: continue
-                    var apkUrl = ""
-                    var apkName = ""
-                    var apkSize = 0L
-                    for (j in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(j)
-                        val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", "")
-                            apkName = name
-                            apkSize = asset.optLong("size", 0L)
-                            break
-                        }
-                    }
-                    if (apkUrl.isBlank()) continue
-
-                    val tag = release.optString("tag_name", "").trim()
-                    val title = release.optString("name", tag).ifBlank { tag }
-                    val notes = release.optString("body", "").trim()
-
-                    val info = AppReleaseInfo(
-                        tagName = tag,
-                        title = title,
-                        notes = notes,
-                        apkDownloadUrl = apkUrl,
-                        apkFileName = apkName,
-                        apkSizeBytes = apkSize,
-                        isUpdateAvailable = isRemoteNewer(currentVersionName, tag)
-                    )
-                    if (!etag.isNullOrBlank()) {
-                        cachedEtag = etag
-                        cachedRelease = info
-                    }
-                    return@runCatching info
-                }
-                null
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Gagal memeriksa rilis (HTTP ${response.code})")
             }
+            val etag = response.header("ETag")
+            val releases = JSONArray(body)
+            for (i in 0 until releases.length()) {
+                val release = releases.getJSONObject(i)
+                if (release.optBoolean("draft", false)) continue
+
+                val assets = release.optJSONArray("assets") ?: continue
+                var apkUrl = ""
+                var apkName = ""
+                var apkSize = 0L
+                for (j in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(j)
+                    val name = asset.optString("name", "")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = asset.optString("browser_download_url", "")
+                        apkName = name
+                        apkSize = asset.optLong("size", 0L)
+                        break
+                    }
+                }
+                if (apkUrl.isBlank()) continue
+
+                val tag = release.optString("tag_name", "").trim()
+                val title = release.optString("name", tag).ifBlank { tag }
+                val notes = release.optString("body", "").trim()
+
+                val info = AppReleaseInfo(
+                    tagName = tag,
+                    title = title,
+                    notes = notes,
+                    apkDownloadUrl = apkUrl,
+                    apkFileName = apkName,
+                    apkSizeBytes = apkSize,
+                    isUpdateAvailable = isRemoteNewer(currentVersionName, tag)
+                )
+                if (!etag.isNullOrBlank()) {
+                    cachedEtag = etag
+                    cachedRelease = info
+                }
+                return info
+            }
+            return null
         }
     }
 
@@ -191,8 +243,25 @@ class AppUpdateManager(private val context: Context) {
     }
 
     companion object {
+        private const val LATEST_RELEASE_WEB_URL =
+            "https://github.com/uuuujangkedu/container-gate/releases/latest"
+        private const val RELEASE_DOWNLOAD_BASE =
+            "https://github.com/uuuujangkedu/container-gate/releases/download"
         private const val RELEASES_API_URL =
             "https://api.github.com/repos/uuuujangkedu/container-gate/releases?per_page=5"
+
+        fun extractTagFromReleaseLocation(location: String?): String? {
+            if (location.isNullOrBlank()) return null
+            val marker = "/releases/tag/"
+            val idx = location.indexOf(marker)
+            if (idx < 0) return null
+            val tag = location.substring(idx + marker.length)
+                .substringBefore("?")
+                .substringBefore("#")
+                .trim()
+                .trimEnd('/')
+            return tag.takeIf { it.isNotBlank() }
+        }
 
         fun isRemoteNewer(currentVersion: String, remoteTag: String): Boolean {
             val cur = parseSemVer(currentVersion)

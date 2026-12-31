@@ -1,6 +1,8 @@
 package com.containergate.ocr.update
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,5 +21,20 @@ class AppUpdateVersionTest {
         assertFalse(AppUpdateManager.isRemoteNewer("1.2.0-staging", "v1.2.0-staging"))
         assertFalse(AppUpdateManager.isRemoteNewer("1.2.0-staging", "v1.1.0-staging"))
         assertFalse(AppUpdateManager.isRemoteNewer("1.2.0", "v1.2.0-staging"))
+    }
+
+    @Test
+    fun `extracts release tag from github latest redirect location`() {
+        assertEquals(
+            "v2.8.2",
+            AppUpdateManager.extractTagFromReleaseLocation(
+                "https://github.com/uuuujangkedu/container-gate/releases/tag/v2.8.2"
+            )
+        )
+        assertNull(
+            AppUpdateManager.extractTagFromReleaseLocation(
+                "https://github.com/uuuujangkedu/container-gate/releases"
+            )
+        )
     }
 }
