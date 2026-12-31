@@ -13,8 +13,13 @@ android {
         applicationId = "com.containergate.ocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "2.13.0"
+        versionCode = 37
+        versionName = "2.13.1"
+
+        ndk {
+            // Keep ARM ABIs for real Android devices and drop x86/x86_64 emulator binaries to shrink APK
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -86,6 +87,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,6 +159,7 @@ fun DashboardScreen(
     val sessionExpired by repository.sessionExpiredFlow.collectAsState()
     val loginAlert by repository.loginAlertFlow.collectAsState()
     val isGuest = session.isGuest
+    val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
@@ -632,7 +635,7 @@ fun DashboardScreen(
                         )
                     }
                 )
-            } else if (!isGuest) {
+            } else if (!isGuest && !isKeyboardOpen) {
                 val isScanLocked = !scanDecision.canScan
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
