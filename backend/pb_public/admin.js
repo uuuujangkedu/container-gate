@@ -380,6 +380,14 @@
           in40: 0,
           out20: 0,
           out40: 0,
+          beforeIn20: 0,
+          beforeIn40: 0,
+          beforeOut20: 0,
+          beforeOut40: 0,
+          afterIn20: 0,
+          afterIn40: 0,
+          afterOut20: 0,
+          afterOut40: 0,
           fl: 0,
           mt: 0,
           officersSet: new Set(),
@@ -397,26 +405,54 @@
         b.boxes++;
         const is20 = r.sizeFeet === "20'";
         const is40 = r.sizeFeet === "40'";
+        const isNextDayRow = shiftType === 'MALAM' && (
+          r.dayNote === 'Ganti Hari (+1)' ||
+          (r.actualDate && r.shiftStartDate && r.actualDate > r.shiftStartDate)
+        );
         if (is20) summary.total20++;
         if (is40) summary.total40++;
         if (r.direction === 'IN') {
           summary.inBoxes++;
-          if (is20) { summary.in20++; b.in20++; }
-          if (is40) { summary.in40++; b.in40++; }
+          if (is20) {
+            summary.in20++;
+            b.in20++;
+            if (isNextDayRow) b.afterIn20++; else b.beforeIn20++;
+          }
+          if (is40) {
+            summary.in40++;
+            b.in40++;
+            if (isNextDayRow) b.afterIn40++; else b.beforeIn40++;
+          }
         } else {
           summary.outBoxes++;
-          if (is20) { summary.out20++; b.out20++; }
-          if (is40) { summary.out40++; b.out40++; }
+          if (is20) {
+            summary.out20++;
+            b.out20++;
+            if (isNextDayRow) b.afterOut20++; else b.beforeOut20++;
+          }
+          if (is40) {
+            summary.out40++;
+            b.out40++;
+            if (isNextDayRow) b.afterOut40++; else b.beforeOut40++;
+          }
         }
         if (r.loadStatus === 'FL') { summary.fl++; b.fl++; }
         if (r.loadStatus === 'MT') { summary.mt++; b.mt++; }
       }
     }
 
+    function addDaysYmdAdmin(ymd, delta) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) return '';
+      const p = ymd.split('-').map(Number);
+      const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + delta));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    }
+
     const byShift = Array.from(shiftMap.entries())
       .sort((a, b) => b[0].localeCompare(a[0]))
       .map(([, b]) => ({
         shiftStartDate: b.shiftStartDate,
+        nextDate: addDaysYmdAdmin(b.shiftStartDate, 1),
         shiftType: b.shiftType,
         shiftLabel: b.shiftLabel,
         trucks: b.trucks,
@@ -425,6 +461,14 @@
         in40: b.in40,
         out20: b.out20,
         out40: b.out40,
+        beforeIn20: b.beforeIn20,
+        beforeIn40: b.beforeIn40,
+        beforeOut20: b.beforeOut20,
+        beforeOut40: b.beforeOut40,
+        afterIn20: b.afterIn20,
+        afterIn40: b.afterIn40,
+        afterOut20: b.afterOut20,
+        afterOut40: b.afterOut40,
         fl: b.fl,
         mt: b.mt,
         officers: Array.from(b.officersSet).join(', '),
@@ -486,6 +530,32 @@
         const badge = isPagi
           ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 font-mono">PAGI 08-20</span>'
           : '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-harbor-900 font-mono">MALAM 20-08</span>';
+        const malamSplitHtml = !isPagi
+          ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+              <div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <div class="font-mono font-bold text-slate-900">${escapeHtml(b.shiftStartDate)}</div>
+                  <div class="text-[10px] text-slate-500">Sebelum 00:00 (20:00-23:59)</div>
+                </div>
+                <div class="font-mono text-right space-y-0.5">
+                  <div class="text-emerald-700 font-semibold">IN ${b.beforeIn20 + b.beforeIn40} <span class="text-[10px] font-normal">(${b.beforeIn20}x20' | ${b.beforeIn40}x40')</span></div>
+                  <div class="text-blue-700 font-semibold">OUT ${b.beforeOut20 + b.beforeOut40} <span class="text-[10px] font-normal">(${b.beforeOut20}x20' | ${b.beforeOut40}x40')</span></div>
+                </div>
+              </div>
+              <div class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <div class="font-mono font-bold text-slate-900">${escapeHtml(b.nextDate || '-')}</div>
+                  <div class="text-[10px] text-slate-500">Sesudah 00:00 (00:00-07:59)</div>
+                </div>
+                <div class="font-mono text-right space-y-0.5">
+                  <div class="text-emerald-700 font-semibold">IN ${b.afterIn20 + b.afterIn40} <span class="text-[10px] font-normal">(${b.afterIn20}x20' | ${b.afterIn40}x40')</span></div>
+                  <div class="text-blue-700 font-semibold">OUT ${b.afterOut20 + b.afterOut40} <span class="text-[10px] font-normal">(${b.afterOut20}x20' | ${b.afterOut40}x40')</span></div>
+                </div>
+              </div>
+            </div>
+          `
+          : '';
         return `
           <article class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -501,6 +571,7 @@
               <div><span class="text-blue-700 font-semibold">OUT:</span> <strong class="font-mono">${b.out20}x20' | ${b.out40}x40'</strong></div>
               <div><span class="text-slate-500">FL / MT:</span> <strong class="font-mono text-slate-900">${b.fl} / ${b.mt}</strong></div>
             </div>
+            ${malamSplitHtml}
           </article>
         `;
       }).join('');

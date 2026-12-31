@@ -756,6 +756,7 @@ fun DashboardScreen(
 
             item {
                 ShiftSummaryCard(
+                    activeShift = activeShift,
                     transactions = filteredTransactions,
                     onSwitchShift = { showShiftDialog = true },
                     onExportCsv = {
@@ -1460,6 +1461,7 @@ private fun SyncPendingBanner(
 
 @Composable
 private fun ShiftSummaryCard(
+    activeShift: ShiftSessionEntity?,
     transactions: List<TransactionWithContainers>,
     onSwitchShift: () -> Unit,
     onExportCsv: () -> Unit
@@ -1486,6 +1488,46 @@ private fun ShiftSummaryCard(
     val mt = allContainers.count { it.loadStatus == LoadStatus.MT }
     val waSent = transactions.count { it.transaction.isSharedToWa }
     val waUnsent = totalTrucks - waSent
+
+    val isNightShift = activeShift?.shiftType == ShiftType.MALAM
+    val nightStartDate = activeShift?.shiftDate.orEmpty()
+    val nightNextDate = remember(nightStartDate) {
+        if (nightStartDate.isNotBlank()) GateRepository.addDays(nightStartDate, 1) else ""
+    }
+
+    var beforeIn20 = 0
+    var beforeIn40 = 0
+    var beforeOut20 = 0
+    var beforeOut40 = 0
+    var afterIn20 = 0
+    var afterIn40 = 0
+    var afterOut20 = 0
+    var afterOut40 = 0
+
+    if (isNightShift) {
+        for (item in transactions) {
+            val tx = item.transaction
+            val hour = Calendar.getInstance().apply { timeInMillis = tx.displayTimeMillis }.get(Calendar.HOUR_OF_DAY)
+            val isNextDay = hour in 0..7 || (nightNextDate.isNotBlank() && tx.shiftDate == nightNextDate)
+            for (c in item.containers) {
+                val is20 = c.sizeFeet == ContainerSize.FT_20
+                val is40 = c.sizeFeet == ContainerSize.FT_40
+                if (isNextDay) {
+                    if (tx.direction == DirectionType.IN) {
+                        if (is20) afterIn20++ else if (is40) afterIn40++
+                    } else if (tx.direction == DirectionType.OUT) {
+                        if (is20) afterOut20++ else if (is40) afterOut40++
+                    }
+                } else {
+                    if (tx.direction == DirectionType.IN) {
+                        if (is20) beforeIn20++ else if (is40) beforeIn40++
+                    } else if (tx.direction == DirectionType.OUT) {
+                        if (is20) beforeOut20++ else if (is40) beforeOut40++
+                    }
+                }
+            }
+        }
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
@@ -1566,6 +1608,34 @@ private fun ShiftSummaryCard(
                 )
             }
 
+            if (isNightShift && nightStartDate.isNotBlank()) {
+                HorizontalDivider(color = GateColors.BorderSlate)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Rincian Shift Malam (Sebelum & Sesudah 00:00)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GateColors.HarborNavy
+                    )
+                    NightShiftDaySplitRow(
+                        dateText = formatCompactDayMonth(nightStartDate),
+                        windowText = "20:00-23:59",
+                        in20 = beforeIn20,
+                        in40 = beforeIn40,
+                        out20 = beforeOut20,
+                        out40 = beforeOut40
+                    )
+                    NightShiftDaySplitRow(
+                        dateText = formatCompactDayMonth(nightNextDate),
+                        windowText = "00:00-07:59 (+1)",
+                        in20 = afterIn20,
+                        in40 = afterIn40,
+                        out20 = afterOut20,
+                        out40 = afterOut40
+                    )
+                }
+            }
+
             if (totalTrucks > 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1590,6 +1660,72 @@ private fun ShiftSummaryCard(
             }
         }
     }
+}
+
+@Composable
+private fun NightShiftDaySplitRow(
+    dateText: String,
+    windowText: String,
+    in20: Int,
+    in40: Int,
+    out20: Int,
+    out40: Int
+) {
+    val inTotal = in20 + in40
+    val outTotal = out20 + out40
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(GateColors.PaperBg, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = dateText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = GateColors.InkPrimary
+            )
+            Text(
+                text = windowText,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                color = GateColors.InkSecondary
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "IN $inTotal (${in20}x20' | ${in40}x40')",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = GateColors.EmeraldText
+            )
+            Text(
+                text = "OUT $outTotal (${out20}x20' | ${out40}x40')",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = GateColors.CobaltText
+            )
+        }
+    }
+}
+
+private fun formatCompactDayMonth(ymd: String): String {
+    val parts = ymd.split("-")
+    if (parts.size != 3) return ymd
+    val monthNames = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+        "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+    )
+    val year = parts[0]
+    val monthIdx = (parts[1].toIntOrNull() ?: 1) - 1
+    val day = parts[2].toIntOrNull() ?: return ymd
+    val monthLabel = monthNames.getOrElse(monthIdx) { parts[1] }
+    return "$day $monthLabel $year"
 }
 
 @Composable

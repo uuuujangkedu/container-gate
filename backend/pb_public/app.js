@@ -67,6 +67,19 @@
     statFl: document.getElementById('statFl'),
     statMt: document.getElementById('statMt'),
 
+    nightShiftSplitBar: document.getElementById('nightShiftSplitBar'),
+    nightShiftSplitSubtitle: document.getElementById('nightShiftSplitSubtitle'),
+    nightBeforeDateLabel: document.getElementById('nightBeforeDateLabel'),
+    nightBeforeIn: document.getElementById('nightBeforeIn'),
+    nightBeforeInSplit: document.getElementById('nightBeforeInSplit'),
+    nightBeforeOut: document.getElementById('nightBeforeOut'),
+    nightBeforeOutSplit: document.getElementById('nightBeforeOutSplit'),
+    nightAfterDateLabel: document.getElementById('nightAfterDateLabel'),
+    nightAfterIn: document.getElementById('nightAfterIn'),
+    nightAfterInSplit: document.getElementById('nightAfterInSplit'),
+    nightAfterOut: document.getElementById('nightAfterOut'),
+    nightAfterOutSplit: document.getElementById('nightAfterOutSplit'),
+
     filterDate: document.getElementById('filterDate'),
     clearDateBtn: document.getElementById('clearDateBtn'),
     filterShift: document.getElementById('filterShift'),
@@ -389,6 +402,84 @@
     el.stat40.textContent = String(size40);
     el.statFl.textContent = String(flCount);
     el.statMt.textContent = String(mtCount);
+
+    updateNightShiftSplit(rows);
+  }
+
+  function updateNightShiftSplit(rows) {
+    if (!el.nightShiftSplitBar) return;
+    const selectedDate = el.filterDate.value;
+    const selectedShift = el.filterShift.value;
+
+    if (selectedShift === 'PAGI') {
+      el.nightShiftSplitBar.classList.add('hidden');
+      return;
+    }
+
+    const malamRows = rows.filter((tx) => {
+      const meta = getShiftMeta(tx);
+      if (meta.shiftType !== 'MALAM') return false;
+      if (selectedDate && meta.shiftStartDate !== selectedDate) return false;
+      return true;
+    });
+
+    const uniqueStartDates = Array.from(new Set(malamRows.map((tx) => getShiftMeta(tx).shiftStartDate).filter(Boolean)));
+    const targetStartDate = selectedDate || (uniqueStartDates.length === 1 ? uniqueStartDates[0] : '');
+
+    if (!targetStartDate || (selectedShift !== 'MALAM' && malamRows.length === 0)) {
+      el.nightShiftSplitBar.classList.add('hidden');
+      return;
+    }
+
+    const nextDate = addDaysToYmd(targetStartDate, 1);
+    let bIn20 = 0; let bIn40 = 0; let bOut20 = 0; let bOut40 = 0;
+    let aIn20 = 0; let aIn40 = 0; let aOut20 = 0; let aOut40 = 0;
+
+    for (const tx of malamRows) {
+      const meta = getShiftMeta(tx);
+      const items = state.containersByTx.get(tx.id) || [];
+      for (const c of items) {
+        const is20 = c.size_feet === "20'";
+        const is40 = c.size_feet === "40'";
+        if (meta.isNextDay) {
+          if (tx.direction === 'IN') {
+            if (is20) aIn20++;
+            else if (is40) aIn40++;
+          } else if (tx.direction === 'OUT') {
+            if (is20) aOut20++;
+            else if (is40) aOut40++;
+          }
+        } else {
+          if (tx.direction === 'IN') {
+            if (is20) bIn20++;
+            else if (is40) bIn40++;
+          } else if (tx.direction === 'OUT') {
+            if (is20) bOut20++;
+            else if (is40) bOut40++;
+          }
+        }
+      }
+    }
+
+    const beforeShort = formatShortDateId(targetStartDate);
+    const afterShort = formatShortDateId(nextDate);
+
+    if (el.nightShiftSplitSubtitle) {
+      el.nightShiftSplitSubtitle.textContent = `${targetStartDate} 20:00 s/d ${nextDate} 08:00`;
+    }
+    if (el.nightBeforeDateLabel) el.nightBeforeDateLabel.textContent = `${beforeShort} (20:00-23:59)`;
+    if (el.nightBeforeIn) el.nightBeforeIn.textContent = String(bIn20 + bIn40);
+    if (el.nightBeforeInSplit) el.nightBeforeInSplit.textContent = `${bIn20}x20' | ${bIn40}x40'`;
+    if (el.nightBeforeOut) el.nightBeforeOut.textContent = String(bOut20 + bOut40);
+    if (el.nightBeforeOutSplit) el.nightBeforeOutSplit.textContent = `${bOut20}x20' | ${bOut40}x40'`;
+
+    if (el.nightAfterDateLabel) el.nightAfterDateLabel.textContent = `${afterShort} (00:00-07:59)`;
+    if (el.nightAfterIn) el.nightAfterIn.textContent = String(aIn20 + aIn40);
+    if (el.nightAfterInSplit) el.nightAfterInSplit.textContent = `${aIn20}x20' | ${aIn40}x40'`;
+    if (el.nightAfterOut) el.nightAfterOut.textContent = String(aOut20 + aOut40);
+    if (el.nightAfterOutSplit) el.nightAfterOutSplit.textContent = `${aOut20}x20' | ${aOut40}x40'`;
+
+    el.nightShiftSplitBar.classList.remove('hidden');
   }
 
   function collectTxPhotos(tx, items) {

@@ -91,7 +91,7 @@
   </style>
   <script defer src="https://cdn.jsdelivr.net/npm/pocketbase@0.26.2/dist/pocketbase.umd.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./app.js?v=9"></script>
+  <script defer src="./app.js?v=10"></script>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
 
@@ -303,6 +303,59 @@
         <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
           <div class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Empty (MT)</div>
           <div id="statMt" class="text-2xl font-bold font-mono text-slate-900 mt-0.5">0</div>
+        </div>
+      </section>
+
+      <!-- Night Shift Date Split Strip (Shown only for Shift MALAM) -->
+      <section
+        id="nightShiftSplitBar"
+        aria-label="Rincian IN dan OUT shift malam sebelum dan sesudah ganti hari"
+        class="hidden bg-white border border-harbor-700/25 rounded-xl px-4 py-3 space-y-2.5"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-harbor-900 text-white font-mono text-[11px] font-bold">SHIFT MALAM</span>
+            <h2 class="text-xs font-bold text-slate-800">Rincian Total IN &amp; OUT Sebelum dan Sesudah Ganti Hari</h2>
+          </div>
+          <span id="nightShiftSplitSubtitle" class="text-[11px] font-mono text-slate-500"></span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div id="nightBeforeDateLabel" class="text-xs font-bold text-slate-900">Hari Sebelum (20:00-23:59)</div>
+              <div class="text-[11px] text-slate-500">Sebelum tengah malam</div>
+            </div>
+            <div class="flex items-center gap-3 font-mono text-xs">
+              <div class="text-right">
+                <div class="text-emerald-700 font-bold">IN: <span id="nightBeforeIn">0</span></div>
+                <div id="nightBeforeInSplit" class="text-[10px] text-emerald-700/80">0x20' | 0x40'</div>
+              </div>
+              <div class="h-6 w-px bg-slate-200"></div>
+              <div class="text-right">
+                <div class="text-blue-700 font-bold">OUT: <span id="nightBeforeOut">0</span></div>
+                <div id="nightBeforeOutSplit" class="text-[10px] text-blue-700/80">0x20' | 0x40'</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div id="nightAfterDateLabel" class="text-xs font-bold text-slate-900">Hari Sesudah (00:00-07:59)</div>
+              <div class="text-[11px] text-slate-500">Sesudah ganti hari (+1)</div>
+            </div>
+            <div class="flex items-center gap-3 font-mono text-xs">
+              <div class="text-right">
+                <div class="text-emerald-700 font-bold">IN: <span id="nightAfterIn">0</span></div>
+                <div id="nightAfterInSplit" class="text-[10px] text-emerald-700/80">0x20' | 0x40'</div>
+              </div>
+              <div class="h-6 w-px bg-slate-200"></div>
+              <div class="text-right">
+                <div class="text-blue-700 font-bold">OUT: <span id="nightAfterOut">0</span></div>
+                <div id="nightAfterOutSplit" class="text-[10px] text-blue-700/80">0x20' | 0x40'</div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
