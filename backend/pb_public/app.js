@@ -55,7 +55,6 @@
     logoutBtnMobile: document.getElementById('logoutBtnMobile'),
 
     statTotal: document.getElementById('statTotal'),
-    statUnprocessed: document.getElementById('statUnprocessed'),
     statIn: document.getElementById('statIn'),
     statInBreakdown: document.getElementById('statInBreakdown'),
     statOut: document.getElementById('statOut'),
@@ -69,7 +68,6 @@
     clearDateBtn: document.getElementById('clearDateBtn'),
     filterShift: document.getElementById('filterShift'),
     filterDirection: document.getElementById('filterDirection'),
-    filterStatus: document.getElementById('filterStatus'),
     searchInput: document.getElementById('searchInput'),
     resetFiltersBtn: document.getElementById('resetFiltersBtn'),
 
@@ -297,7 +295,6 @@
     const selectedDate = el.filterDate.value.trim();
     const selectedShift = el.filterShift.value;
     const selectedDirection = el.filterDirection ? el.filterDirection.value : 'ALL';
-    const selectedStatus = el.filterStatus.value;
     const query = el.searchInput.value.trim().toLowerCase();
 
     return state.transactions.filter((tx) => {
@@ -315,8 +312,6 @@
         }
       }
       if (selectedDirection !== 'ALL' && tx.direction !== selectedDirection) return false;
-      if (selectedStatus === 'PENDING' && tx.is_processed_by_planner) return false;
-      if (selectedStatus === 'DONE' && !tx.is_processed_by_planner) return false;
 
       if (query) {
         const items = state.containersByTx.get(tx.id) || [];
@@ -342,13 +337,10 @@
     let in40 = 0;
     let out20 = 0;
     let out40 = 0;
-    let unprocessed = 0;
     let flCount = 0;
     let mtCount = 0;
 
     for (const tx of rows) {
-      if (!tx.is_processed_by_planner) unprocessed++;
-
       const items = state.containersByTx.get(tx.id) || [];
       for (const c of items) {
         if (tx.direction === 'IN') {
@@ -369,7 +361,6 @@
     const size40 = in40 + out40;
 
     el.statTotal.textContent = String(rows.length);
-    el.statUnprocessed.textContent = String(unprocessed);
     el.statIn.textContent = String(inCount);
     if (el.statInBreakdown) el.statInBreakdown.textContent = `${in20}x20' | ${in40}x40'`;
     el.statOut.textContent = String(outCount);
@@ -522,13 +513,11 @@
 
         const rowClasses = [
           'transition-colors hover:bg-slate-50',
-          tx.is_processed_by_planner ? 'row-processed' : '',
           state.newHighlightIds.has(tx.id) ? 'row-new' : '',
         ]
           .filter(Boolean)
           .join(' ');
 
-        const checkboxId = `chk-desktop-${tx.id}`;
         const meta = getShiftMeta(tx);
         const dayChangeBadge = meta.isNextDay
           ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 mt-1">Ganti Hari</span>'
@@ -536,21 +525,7 @@
 
         return `
           <tr class="${rowClasses}" data-tx-row="${escapeHtml(tx.id)}">
-            <td class="py-3.5 pl-4 pr-2 align-top">
-              <label for="${checkboxId}" class="inline-flex items-center gap-2 min-h-[36px] select-none">
-                <input
-                  id="${checkboxId}"
-                  type="checkbox"
-                  data-toggle-processed="${escapeHtml(tx.id)}"
-                  ${tx.is_processed_by_planner ? 'checked' : ''}
-                  class="w-4 h-4 rounded border-slate-400 text-cargo-600 focus:ring-cargo-600"
-                />
-                <span class="text-xs font-semibold ${tx.is_processed_by_planner ? 'text-emerald-700' : 'text-slate-700'}">
-                  ${tx.is_processed_by_planner ? 'Sudah' : 'Belum'}
-                </span>
-              </label>
-            </td>
-            <td class="py-3.5 px-3 align-top whitespace-nowrap">
+            <td class="py-3.5 pl-4 pr-3 align-top whitespace-nowrap">
               <div class="flex items-center gap-2">
                 <span class="font-mono font-bold text-slate-900">${escapeHtml(tx.display_time)}</span>
                 ${dirBadge}
@@ -605,11 +580,9 @@
             ? '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">IN</span>'
             : '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">OUT</span>';
 
-        const checkboxId = `chk-mobile-${tx.id}`;
         const meta = getShiftMeta(tx);
         const cardClasses = [
           'p-4 space-y-3',
-          tx.is_processed_by_planner ? 'row-processed' : '',
           state.newHighlightIds.has(tx.id) ? 'row-new' : '',
         ]
           .filter(Boolean)
@@ -645,16 +618,6 @@
               ${renderPhotosMarkup(tx, photos)}
               <div class="flex flex-wrap items-center gap-2 ml-auto">
                 <span class="text-xs text-slate-600">Petugas: <strong class="text-slate-800">${escapeHtml(tx.officer_name)}</strong></span>
-                <label for="${checkboxId}" class="inline-flex items-center gap-2 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white">
-                  <input
-                    id="${checkboxId}"
-                    type="checkbox"
-                    data-toggle-processed="${escapeHtml(tx.id)}"
-                    ${tx.is_processed_by_planner ? 'checked' : ''}
-                    class="w-4 h-4 rounded border-slate-400 text-cargo-600"
-                  />
-                  <span class="text-xs font-semibold text-slate-800">Sudah Diinput</span>
-                </label>
                 <button
                   type="button"
                   data-delete-tx="${escapeHtml(tx.id)}"
@@ -752,27 +715,6 @@
       // Ignore cleanup errors
     }
     state.isSubscribed = false;
-  }
-
-  async function toggleProcessed(txId, checked, inputEl) {
-    const tx = state.transactions.find((t) => t.id === txId);
-    if (!tx) return;
-
-    const previous = Boolean(tx.is_processed_by_planner);
-    tx.is_processed_by_planner = checked;
-    renderBoard();
-
-    try {
-      await pb.collection('gate_transactions').update(txId, {
-        is_processed_by_planner: checked,
-      });
-      showToast(checked ? `Ditandai sudah diinput: ${tx.license_plate}` : `Status dikembalikan: ${tx.license_plate}`);
-    } catch (err) {
-      tx.is_processed_by_planner = previous;
-      if (inputEl) inputEl.checked = previous;
-      renderBoard();
-      showToast(`Gagal memperbarui status: ${err?.message || 'Coba lagi'}`);
-    }
   }
 
   function openLightbox(txId, photoIndex) {
@@ -938,7 +880,6 @@
       'Valid_ISO',
       'Urutan_Kontainer',
       'Petugas',
-      'Status_Input',
       'Waktu_Capture',
     ];
 
@@ -959,7 +900,7 @@
           'Ganti Hari (+1)',
           meta.shiftStartDate,
           meta.shiftLabel,
-          '', '', '', '', '', '', '',
+          '', '', '', '', '', '',
         ]);
       }
       lastActualDate = meta.actualDate;
@@ -984,7 +925,6 @@
           '',
           '',
           tx.officer_name,
-          tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
           tx.captured_at,
         ]);
       } else {
@@ -1006,7 +946,6 @@
             item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
             item.sequence_order,
             tx.officer_name,
-            tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
             tx.captured_at,
           ]);
         }
@@ -1072,7 +1011,7 @@
         { wch: 5 }, { wch: 15 }, { wch: 8 }, { wch: 8 }, { wch: 13 },
         { wch: 6 }, { wch: 7 }, { wch: 13 }, { wch: 24 },
         { wch: 13 }, { wch: 18 }, { wch: 10 }, { wch: 9 },
-        { wch: 11 }, { wch: 8 }, { wch: 14 }, { wch: 14 }, { wch: 24 },
+        { wch: 11 }, { wch: 8 }, { wch: 14 }, { wch: 24 },
       ];
 
       function appendSheet(name, txSubset) {
@@ -1489,13 +1428,11 @@
   });
   el.filterShift.addEventListener('change', renderBoard);
   if (el.filterDirection) el.filterDirection.addEventListener('change', renderBoard);
-  el.filterStatus.addEventListener('change', renderBoard);
   el.searchInput.addEventListener('input', renderBoard);
   el.resetFiltersBtn.addEventListener('click', () => {
     el.filterDate.value = getActiveShiftDateString();
     el.filterShift.value = 'ALL';
     if (el.filterDirection) el.filterDirection.value = 'ALL';
-    el.filterStatus.value = 'ALL';
     el.searchInput.value = '';
     renderBoard();
   });
@@ -1522,18 +1459,8 @@
     }
   }
 
-  function handleBoardChange(e) {
-    const chk = e.target.closest('[data-toggle-processed]');
-    if (chk) {
-      const txId = chk.getAttribute('data-toggle-processed');
-      toggleProcessed(txId, chk.checked, chk);
-    }
-  }
-
   el.txTableBody.addEventListener('click', handleBoardClick);
-  el.txTableBody.addEventListener('change', handleBoardChange);
   el.mobileCardList.addEventListener('click', handleBoardClick);
-  el.mobileCardList.addEventListener('change', handleBoardChange);
 
   // Lightbox controls
   el.lightboxCloseBtn.addEventListener('click', closeLightbox);
