@@ -922,21 +922,21 @@
     });
 
     const headers = [
-      'No',
+      'No_Kontainer',
+      'Muatan',
+      'Ukuran',
+      'Nopol',
+      'Arah',
+      'Jam',
+      'Tanggal_Aktual',
+      'Keterangan_Hari',
       'Tanggal_Shift',
       'Shift',
-      'Tanggal_Aktual',
-      'Jam',
-      'Keterangan_Hari',
-      'Arah',
-      'Nopol',
-      'Urutan_Kontainer',
-      'No_Kontainer',
+      'Tipe_Kontainer',
       'Kode_ISO',
       'Valid_ISO',
-      'Ukuran',
-      'Tipe_Kontainer',
-      'Muatan',
+      'Urutan_Kontainer',
+      'No',
       'Petugas',
       'Status_Input',
       'Waktu_Capture',
@@ -950,13 +950,15 @@
       const meta = getShiftMeta(tx);
       if (includeDayDivider && lastActualDate && meta.actualDate !== lastActualDate) {
         dataRows.push([
+          `--- GANTI HARI: ${meta.actualDate} ---`,
+          '', '', '',
           '',
+          '00:00',
+          meta.actualDate,
+          'Ganti Hari (+1)',
           meta.shiftStartDate,
           meta.shiftLabel,
-          meta.actualDate,
-          '00:00',
-          `--- GANTI HARI: ${meta.actualDate} ---`,
-          '', '', '', '', '', '', '', '', '', '', '', '',
+          '', '', '', '', '', '', '', '',
         ]);
       }
       lastActualDate = meta.actualDate;
@@ -965,21 +967,21 @@
       const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
       if (items.length === 0) {
         dataRows.push([
-          rowNo++,
+          '',
+          '',
+          '',
+          compactCode(tx.license_plate),
+          tx.direction,
+          tx.display_time,
+          meta.actualDate,
+          dayNote,
           meta.shiftStartDate,
           meta.shiftLabel,
-          meta.actualDate,
-          tx.display_time,
-          dayNote,
-          tx.direction,
-          compactCode(tx.license_plate),
           '',
           '',
           '',
           '',
-          '',
-          '',
-          '',
+          rowNo++,
           tx.officer_name,
           tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
           tx.captured_at,
@@ -987,21 +989,21 @@
       } else {
         for (const item of items) {
           dataRows.push([
-            rowNo++,
+            compactCode(item.container_number),
+            item.load_status,
+            item.size_feet,
+            compactCode(tx.license_plate),
+            tx.direction,
+            tx.display_time,
+            meta.actualDate,
+            dayNote,
             meta.shiftStartDate,
             meta.shiftLabel,
-            meta.actualDate,
-            tx.display_time,
-            dayNote,
-            tx.direction,
-            compactCode(tx.license_plate),
-            item.sequence_order,
-            compactCode(item.container_number),
+            resolveContainerType(item),
             item.iso_code || '',
             item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
-            item.size_feet,
-            resolveContainerType(item),
-            item.load_status,
+            item.sequence_order,
+            rowNo++,
             tx.officer_name,
             tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
             tx.captured_at,
@@ -1066,9 +1068,11 @@
 
       const wb = XLSX.utils.book_new();
       const colWidths = [
-        { wch: 5 }, { wch: 13 }, { wch: 18 }, { wch: 13 }, { wch: 7 }, { wch: 24 },
-        { wch: 6 }, { wch: 13 }, { wch: 8 }, { wch: 15 }, { wch: 9 }, { wch: 11 },
-        { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 24 },
+        { wch: 15 }, { wch: 8 }, { wch: 8 }, { wch: 13 },
+        { wch: 6 }, { wch: 7 }, { wch: 13 }, { wch: 24 },
+        { wch: 13 }, { wch: 18 }, { wch: 10 }, { wch: 9 },
+        { wch: 11 }, { wch: 8 }, { wch: 5 }, { wch: 14 },
+        { wch: 14 }, { wch: 24 },
       ];
 
       function appendSheet(name, txSubset) {

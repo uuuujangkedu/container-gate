@@ -1,6 +1,13 @@
 package com.containergate.ocr.export
 
+import com.containergate.ocr.data.local.ContainerItemEntity
+import com.containergate.ocr.data.local.ContainerSize
+import com.containergate.ocr.data.local.ContainerType
+import com.containergate.ocr.data.local.DirectionType
+import com.containergate.ocr.data.local.GateTransactionEntity
+import com.containergate.ocr.data.local.LoadStatus
 import com.containergate.ocr.data.local.ShiftType
+import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.repository.GateRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,6 +17,45 @@ import java.util.Calendar
 import java.util.zip.ZipFile
 
 class ShiftDateAndXlsxTest {
+
+    @Test
+    fun `exports columns starting with container load size and plate`() {
+        assertEquals(
+            listOf("No_Kontainer", "Muatan", "Ukuran", "Nopol"),
+            ShiftExportManager.EXPORT_HEADERS.take(4)
+        )
+        val t = timeAt(2026, Calendar.DECEMBER, 30, 22, 15)
+        val tx = GateTransactionEntity(
+            id = 1L,
+            clientTxId = "tx-export-1",
+            shiftSessionId = 1L,
+            shiftDate = "2026-12-30",
+            shiftType = ShiftType.MALAM,
+            officerName = "rizki",
+            licensePlate = "B9216UIZ",
+            direction = DirectionType.IN,
+            capturedAtMillis = t,
+            displayTimeMillis = t,
+            truckPhotoPath = ""
+        )
+        val item = ContainerItemEntity(
+            id = 1L,
+            clientItemId = "c-export-1",
+            transactionId = 1L,
+            sequenceOrder = 1,
+            containerNumber = "EGSU1285244",
+            isoCode = "45G1",
+            sizeFeet = ContainerSize.FT_40,
+            containerType = ContainerType.HC,
+            loadStatus = LoadStatus.FL,
+            isIsoValid = true,
+            containerPhotoPath = ""
+        )
+        val rows = ShiftExportManager.buildFlatRows(listOf(TransactionWithContainers(tx, listOf(item))), false)
+        assertEquals(1, rows.size)
+        assertEquals(ShiftExportManager.EXPORT_HEADERS.size, rows[0].size)
+        assertEquals(listOf("EGSU1285244", "FL", "40'", "B9216UIZ"), rows[0].take(4))
+    }
 
     private fun timeAt(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
         return Calendar.getInstance().apply {

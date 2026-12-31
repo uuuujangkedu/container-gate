@@ -109,18 +109,15 @@ class ShiftExportManager(private val context: Context) {
     }
 
     private fun buildDataSheet(name: String, list: List<TransactionWithContainers>): XlsxSheetData {
-        val headers = listOf(
-            "No", "Tanggal_Shift", "Shift", "Tanggal_Aktual", "Jam", "Keterangan_Hari",
-            "Arah", "Nopol", "Urutan", "No_Kontainer", "Kode_ISO", "Valid_ISO",
-            "Ukuran", "Tipe", "Muatan", "Petugas", "Status_Sync", "Waktu_Capture"
-        )
         val widths = listOf(
-            5.0, 13.0, 18.0, 13.0, 7.0, 24.0,
-            6.0, 13.0, 8.0, 15.0, 9.0, 12.0,
-            8.0, 8.0, 8.0, 16.0, 12.0, 24.0
+            15.0, 8.0, 8.0, 13.0,
+            6.0, 7.0, 13.0, 24.0,
+            13.0, 18.0, 10.0, 9.0,
+            12.0, 8.0, 5.0, 14.0,
+            12.0, 24.0
         )
         val rows = buildFlatRows(list, includeDayDivider = true)
-        return XlsxSheetData(name = name, headers = headers, rows = rows, columnWidths = widths)
+        return XlsxSheetData(name = name, headers = EXPORT_HEADERS, rows = rows, columnWidths = widths)
     }
 
     private fun buildSummarySheet(list: List<TransactionWithContainers>): XlsxSheetData {
@@ -162,13 +159,8 @@ class ShiftExportManager(private val context: Context) {
     }
 
     private fun writeCsvFile(outFile: File, filtered: List<TransactionWithContainers>) {
-        val headers = listOf(
-            "No", "Tanggal_Shift", "Shift", "Tanggal_Aktual", "Jam", "Keterangan_Hari",
-            "Arah", "Nopol", "Urutan_Kontainer", "No_Kontainer", "Kode_ISO", "Valid_ISO",
-            "Ukuran", "Tipe_Kontainer", "Muatan", "Petugas", "Status_Sync", "Waktu_Capture"
-        )
         val sb = StringBuilder()
-        sb.appendLine(headers.joinToString(","))
+        sb.appendLine(EXPORT_HEADERS.joinToString(","))
         buildFlatRows(filtered, includeDayDivider = false).forEach { row ->
             sb.appendLine(row.joinToString(",") { csvEscape(it) })
         }
@@ -178,79 +170,94 @@ class ShiftExportManager(private val context: Context) {
         }
     }
 
-    private fun buildFlatRows(
-        list: List<TransactionWithContainers>,
-        includeDayDivider: Boolean
-    ): List<List<String>> {
-        val rows = mutableListOf<List<String>>()
-        var rowNo = 1
-        var lastActualDate: String? = null
-
-        for (txWithItems in list) {
-            val tx = txWithItems.transaction
-            val displayTime = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
-            val capturedIso = SyncApiService.formatIso8601(tx.capturedAtMillis)
-            val dispHour = Calendar.getInstance().apply { timeInMillis = tx.displayTimeMillis }.get(Calendar.HOUR_OF_DAY)
-            val isNextDay = tx.shiftType == ShiftType.MALAM && dispHour < 8
-            val shiftStartDate = if (isNextDay) GateRepository.addDays(tx.shiftDate, -1) else tx.shiftDate
-            val shiftLabel = GateRepository.shiftLabel(tx.shiftType)
-            val dayNote = if (isNextDay) "Ganti Hari (+1)" else "Hari Shift"
-
-            if (includeDayDivider && lastActualDate != null && tx.shiftDate != lastActualDate) {
-                rows.add(
-                    listOf(
-                        "", shiftStartDate, shiftLabel, tx.shiftDate, "00:00",
-                        "--- GANTI HARI: ${tx.shiftDate} ---",
-                        "", "", "", "", "", "", "", "", "", "", "", ""
-                    )
-                )
-            }
-            lastActualDate = tx.shiftDate
-
-            val items = txWithItems.sortedContainers
-
-            if (items.isEmpty()) {
-                rows.add(
-                    listOf(
-                        (rowNo++).toString(), shiftStartDate, shiftLabel, tx.shiftDate, displayTime, dayNote,
-                        tx.direction, tx.licensePlate, "", "", "", "", "", "", "", tx.officerName, tx.syncStatus, capturedIso
-                    )
-                )
-            } else {
-                for (item in items) {
-                    rows.add(
-                        listOf(
-                            (rowNo++).toString(),
-                            shiftStartDate,
-                            shiftLabel,
-                            tx.shiftDate,
-                            displayTime,
-                            dayNote,
-                            tx.direction,
-                            tx.licensePlate,
-                            item.sequenceOrder.toString(),
-                            item.containerNumber,
-                            item.isoCode.orEmpty(),
-                            if (item.isIsoValid) "VALID" else "CEK_MANUAL",
-                            item.sizeFeet,
-                            item.containerType,
-                            item.loadStatus,
-                            tx.officerName,
-                            tx.syncStatus,
-                            capturedIso
-                        )
-                    )
-                }
-            }
-        }
-        return rows
-    }
-
     private fun csvEscape(value: String): String {
         return if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
             "\"${value.replace("\"", "\"\"")}\""
         } else {
             value
+        }
+    }
+
+    companion object {
+        val EXPORT_HEADERS: List<String> = listOf(
+            "No_Kontainer", "Muatan", "Ukuran", "Nopol",
+            "Arah", "Jam", "Tanggal_Aktual", "Keterangan_Hari",
+            "Tanggal_Shift", "Shift", "Tipe", "Kode_ISO",
+            "Valid_ISO", "Urutan", "No", "Petugas",
+            "Status_Sync", "Waktu_Capture"
+        )
+
+        fun buildFlatRows(
+            list: List<TransactionWithContainers>,
+            includeDayDivider: Boolean
+        ): List<List<String>> {
+            val rows = mutableListOf<List<String>>()
+            var rowNo = 1
+            var lastActualDate: String? = null
+
+            for (txWithItems in list) {
+                val tx = txWithItems.transaction
+                val displayTime = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
+                val capturedIso = SyncApiService.formatIso8601(tx.capturedAtMillis)
+                val dispHour = Calendar.getInstance().apply { timeInMillis = tx.displayTimeMillis }.get(Calendar.HOUR_OF_DAY)
+                val isNextDay = tx.shiftType == ShiftType.MALAM && dispHour < 8
+                val shiftStartDate = if (isNextDay) GateRepository.addDays(tx.shiftDate, -1) else tx.shiftDate
+                val shiftLabel = GateRepository.shiftLabel(tx.shiftType)
+                val dayNote = if (isNextDay) "Ganti Hari (+1)" else "Hari Shift"
+
+                if (includeDayDivider && lastActualDate != null && tx.shiftDate != lastActualDate) {
+                    rows.add(
+                        listOf(
+                            "--- GANTI HARI: ${tx.shiftDate} ---", "", "", "",
+                            "", "00:00", tx.shiftDate, "Ganti Hari (+1)",
+                            shiftStartDate, shiftLabel, "", "",
+                            "", "", "", "",
+                            "", ""
+                        )
+                    )
+                }
+                lastActualDate = tx.shiftDate
+
+                val items = txWithItems.sortedContainers
+
+                if (items.isEmpty()) {
+                    rows.add(
+                        listOf(
+                            "", "", "", tx.licensePlate,
+                            tx.direction, displayTime, tx.shiftDate, dayNote,
+                            shiftStartDate, shiftLabel, "", "",
+                            "", "", (rowNo++).toString(), tx.officerName,
+                            tx.syncStatus, capturedIso
+                        )
+                    )
+                } else {
+                    for (item in items) {
+                        rows.add(
+                            listOf(
+                                item.containerNumber,
+                                item.loadStatus,
+                                item.sizeFeet,
+                                tx.licensePlate,
+                                tx.direction,
+                                displayTime,
+                                tx.shiftDate,
+                                dayNote,
+                                shiftStartDate,
+                                shiftLabel,
+                                item.containerType,
+                                item.isoCode.orEmpty(),
+                                if (item.isIsoValid) "VALID" else "CEK_MANUAL",
+                                item.sequenceOrder.toString(),
+                                (rowNo++).toString(),
+                                tx.officerName,
+                                tx.syncStatus,
+                                capturedIso
+                            )
+                        )
+                    }
+                }
+            }
+            return rows
         }
     }
 }
