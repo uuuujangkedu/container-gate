@@ -83,6 +83,13 @@ class SessionPreferences(context: Context) {
         _session.value = loadSession()
     }
 
+    fun updateUserRole(role: String) {
+        val normalized = role.trim().lowercase()
+        if (normalized.isBlank() || normalized == _session.value.userRole.lowercase()) return
+        prefs.edit().putString(KEY_USER_ROLE, normalized).apply()
+        _session.value = loadSession()
+    }
+
     fun logout() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)

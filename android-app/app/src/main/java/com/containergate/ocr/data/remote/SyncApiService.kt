@@ -41,6 +41,18 @@ data class JadwalEntry(
     val jam: String
 )
 
+data class RemoteScanPermission(
+    val canScan: Boolean,
+    val reasonCode: String,
+    val isGraceAllowed: Boolean,
+    val isAdminBypass: Boolean,
+    val currentShiftDate: String,
+    val currentShiftType: String,
+    val graceLabel: String,
+    val scheduledOfficers: List<String>,
+    val message: String
+)
+
 data class JadwalShiftResponse(
     val source: String,
     val weekOffset: Int,
@@ -48,9 +60,14 @@ data class JadwalShiftResponse(
     val weekEnd: String,
     val today: String,
     val activeShiftDate: String,
+    val currentShiftType: String = "",
+    val userRole: String = "",
+    val isMatchedInSchedule: Boolean = true,
     val matchedName: String,
     val todayEntry: JadwalEntry?,
     val activeEntry: JadwalEntry?,
+    val activeShiftOfficers: List<String> = emptyList(),
+    val scanPermission: RemoteScanPermission? = null,
     val myWeek: List<JadwalEntry>,
     val allWeek: List<JadwalEntry>
 )
@@ -538,6 +555,33 @@ class SyncApiService {
                     }
                 }
 
+                fun parseStringList(arrName: String, parent: JSONObject = json): List<String> {
+                    val arr = parent.optJSONArray(arrName) ?: return emptyList()
+                    return buildList {
+                        for (i in 0 until arr.length()) {
+                            val s = arr.optString(i, "").trim()
+                            if (s.isNotBlank()) add(s)
+                        }
+                    }
+                }
+
+                val permObj = json.optJSONObject("scanPermission")
+                val scanPerm = if (permObj != null) {
+                    RemoteScanPermission(
+                        canScan = permObj.optBoolean("canScan", true),
+                        reasonCode = permObj.optString("reasonCode", "ON_SHIFT"),
+                        isGraceAllowed = permObj.optBoolean("isGraceAllowed", false),
+                        isAdminBypass = permObj.optBoolean("isAdminBypass", false),
+                        currentShiftDate = permObj.optString("currentShiftDate", ""),
+                        currentShiftType = permObj.optString("currentShiftType", ""),
+                        graceLabel = permObj.optString("graceLabel", ""),
+                        scheduledOfficers = parseStringList("scheduledOfficers", permObj),
+                        message = permObj.optString("message", "")
+                    )
+                } else {
+                    null
+                }
+
                 JadwalShiftResponse(
                     source = json.optString("source", "jadwalbsi.rilah.site"),
                     weekOffset = json.optInt("weekOffset", weekOffset),
@@ -545,9 +589,14 @@ class SyncApiService {
                     weekEnd = json.optString("weekEnd", ""),
                     today = json.optString("today", ""),
                     activeShiftDate = json.optString("activeShiftDate", ""),
-                    matchedName = json.optString("matchedName", officerName.ifBlank { "Rizki" }),
+                    currentShiftType = json.optString("currentShiftType", ""),
+                    userRole = json.optString("userRole", ""),
+                    isMatchedInSchedule = json.optBoolean("isMatchedInSchedule", true),
+                    matchedName = json.optString("matchedName", officerName.ifBlank { "Petugas" }),
                     todayEntry = parseEntry(json.optJSONObject("todayEntry")),
                     activeEntry = parseEntry(json.optJSONObject("activeEntry")),
+                    activeShiftOfficers = parseStringList("activeShiftOfficers"),
+                    scanPermission = scanPerm,
                     myWeek = parseList("myWeek"),
                     allWeek = parseList("allWeek")
                 )

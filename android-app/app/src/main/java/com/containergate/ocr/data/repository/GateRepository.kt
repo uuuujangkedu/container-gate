@@ -412,7 +412,11 @@ class GateRepository(
             weekOffset = weekOffset,
             officerName = session.officerName,
             forceRefresh = forceRefresh
-        )
+        ).onSuccess { data ->
+            if (data.userRole.isNotBlank()) {
+                sessionPreferences.updateUserRole(data.userRole)
+            }
+        }
     }
 
     /**

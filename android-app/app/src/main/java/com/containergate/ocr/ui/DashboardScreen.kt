@@ -38,9 +38,12 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -105,6 +108,9 @@ import com.containergate.ocr.export.ExportDirectionFilter
 import com.containergate.ocr.export.ExportFormat
 import com.containergate.ocr.export.ShiftExportManager
 import com.containergate.ocr.media.WhatsAppShareHelper
+import com.containergate.ocr.shift.ShiftScanDecision
+import com.containergate.ocr.shift.ShiftScanGuard
+import com.containergate.ocr.shift.ShiftScanReason
 import com.containergate.ocr.ui.theme.GateColors
 import com.containergate.ocr.update.AppReleaseInfo
 import com.containergate.ocr.update.AppUpdateManager
@@ -152,6 +158,24 @@ fun DashboardScreen(
     var lastUpdateCheckMillis by remember { mutableLongStateOf(0L) }
     var jadwalInfo by remember { mutableStateOf<JadwalShiftResponse?>(null) }
     var showJadwalDialog by remember { mutableStateOf(false) }
+    var clockTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showScanLockedDialog by remember { mutableStateOf(false) }
+    var isRefreshingJadwalLock by remember { mutableStateOf(false) }
+
+    val scanDecision = remember(session, jadwalInfo, clockTickMillis) {
+        ShiftScanGuard.evaluate(session, jadwalInfo, clockTickMillis)
+    }
+
+    fun handleScanRequest(direction: String) {
+        val now = System.currentTimeMillis()
+        clockTickMillis = now
+        val latestDecision = ShiftScanGuard.evaluate(session, jadwalInfo, now)
+        if (latestDecision.canScan) {
+            onStartScan(direction)
+        } else {
+            showScanLockedDialog = true
+        }
+    }
 
     fun refreshJadwal(forceRefresh: Boolean = false) {
         if (!session.isAuthenticated) {
@@ -159,10 +183,13 @@ fun DashboardScreen(
             return
         }
         scope.launch {
+            isRefreshingJadwalLock = true
             repository.fetchJadwalShift(weekOffset = 0, forceRefresh = forceRefresh).onSuccess { data ->
                 jadwalInfo = data
+                clockTickMillis = System.currentTimeMillis()
                 repository.autoAlignShiftFromJadwal(data)
             }
+            isRefreshingJadwalLock = false
         }
     }
 
@@ -232,6 +259,16 @@ fun DashboardScreen(
             delay(90_000L)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 refreshUpdateBanner(force = true)
+            }
+        }
+    }
+
+    // Re-evaluate shift / grace-period boundaries every 30s while Dashboard is open
+    LaunchedEffect(lifecycleOwner) {
+        while (isActive) {
+            delay(30_000L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                clockTickMillis = System.currentTimeMillis()
             }
         }
     }
@@ -533,17 +570,18 @@ fun DashboardScreen(
                     }
                 )
             } else {
+                val isScanLocked = !scanDecision.canScan
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ExtendedFloatingActionButton(
-                        onClick = { onStartScan(DirectionType.IN) },
-                        containerColor = GateColors.EmeraldText,
+                        onClick = { handleScanRequest(DirectionType.IN) },
+                        containerColor = if (isScanLocked) GateColors.InkSecondary else GateColors.EmeraldText,
                         contentColor = Color.White,
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.AddAPhoto,
+                                imageVector = if (isScanLocked) Icons.Default.Lock else Icons.Default.AddAPhoto,
                                 contentDescription = null
                             )
                         },
@@ -556,12 +594,12 @@ fun DashboardScreen(
                         }
                     )
                     ExtendedFloatingActionButton(
-                        onClick = { onStartScan(DirectionType.OUT) },
-                        containerColor = GateColors.CobaltText,
+                        onClick = { handleScanRequest(DirectionType.OUT) },
+                        containerColor = if (isScanLocked) GateColors.InkSecondary else GateColors.CobaltText,
                         contentColor = Color.White,
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.AddAPhoto,
+                                imageVector = if (isScanLocked) Icons.Default.Lock else Icons.Default.AddAPhoto,
                                 contentDescription = null
                             )
                         },
@@ -697,6 +735,19 @@ fun DashboardScreen(
                                 onOpenSettings()
                             }
                         }
+                    )
+                }
+            }
+
+            if (scanDecision.reason == ShiftScanReason.OFF_SHIFT ||
+                scanDecision.reason == ShiftScanReason.GRACE_PERIOD ||
+                scanDecision.reason == ShiftScanReason.ADMIN_BYPASS
+            ) {
+                item {
+                    ShiftScanGuardBanner(
+                        decision = scanDecision,
+                        onSwitchAccount = onOpenSettings,
+                        onRefreshJadwal = { refreshJadwal(forceRefresh = true) }
                     )
                 }
             }
@@ -1071,6 +1122,40 @@ fun DashboardScreen(
         )
     }
 
+    if (showScanLockedDialog) {
+        ScanLockedDialog(
+            decision = scanDecision,
+            accountName = session.officerName.ifBlank { session.userEmail },
+            isRefreshing = isRefreshingJadwalLock,
+            onSwitchAccount = {
+                showScanLockedDialog = false
+                onOpenSettings()
+            },
+            onRefreshJadwal = {
+                scope.launch {
+                    isRefreshingJadwalLock = true
+                    val res = repository.fetchJadwalShift(weekOffset = 0, forceRefresh = true)
+                    isRefreshingJadwalLock = false
+                    res.onSuccess { data ->
+                        jadwalInfo = data
+                        val now = System.currentTimeMillis()
+                        clockTickMillis = now
+                        val updated = ShiftScanGuard.evaluate(session, data, now)
+                        if (updated.canScan) {
+                            showScanLockedDialog = false
+                            Toast.makeText(context, "Jadwal diperbarui. Scan sekarang terbuka.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Jadwal diperbarui. Akun ini masih di luar shift aktif.", Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Gagal memuat ulang jadwal.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { showScanLockedDialog = false }
+        )
+    }
+
     zoomPhoto?.let { req ->
         PhotoZoomDialog(
             photo = req,
@@ -1125,6 +1210,177 @@ fun DashboardScreen(
             }
         )
     }
+}
+
+@Composable
+private fun ShiftScanGuardBanner(
+    decision: ShiftScanDecision,
+    onSwitchAccount: () -> Unit,
+    onRefreshJadwal: () -> Unit
+) {
+    val (bgColor, accentColor, icon) = when (decision.reason) {
+        ShiftScanReason.OFF_SHIFT -> Triple(GateColors.DangerBg, GateColors.DangerText, Icons.Default.Lock)
+        ShiftScanReason.GRACE_PERIOD -> Triple(GateColors.AmberBg, GateColors.AmberText, Icons.Default.Schedule)
+        ShiftScanReason.ADMIN_BYPASS -> Triple(GateColors.CobaltBg, GateColors.CobaltText, Icons.Default.VerifiedUser)
+        else -> return
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = bgColor),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = decision.title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = accentColor
+                    )
+                    Text(
+                        text = decision.message,
+                        fontSize = 12.sp,
+                        color = GateColors.InkPrimary
+                    )
+                }
+            }
+
+            if (decision.reason == ShiftScanReason.OFF_SHIFT) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onSwitchAccount,
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Ganti Akun", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshJadwal,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cek Jadwal Lagi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanLockedDialog(
+    decision: ShiftScanDecision,
+    accountName: String,
+    isRefreshing: Boolean,
+    onSwitchAccount: () -> Unit,
+    onRefreshJadwal: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val shiftLabel = GateRepository.shiftLabel(decision.currentShiftType)
+    val myScheduleText = decision.userEntryToday?.label ?: "Tidak terjadwal / OFF"
+    val scheduledText = decision.scheduledOfficers.joinToString(", ").ifBlank { "-" }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint = GateColors.DangerText
+            )
+        },
+        title = {
+            Text(
+                text = "Scan Dikunci",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Akun \"$accountName\" tidak sedang bertugas pada shift aktif saat ini. Silakan masuk menggunakan akun petugas yang terjadwal.",
+                    fontSize = 13.sp,
+                    color = GateColors.InkPrimary
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(GateColors.PaperBg, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Shift Aktif: $shiftLabel (${decision.currentShiftDate})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = GateColors.InkPrimary
+                    )
+                    Text(
+                        text = "Petugas Terjadwal: $scheduledText",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GateColors.HarborNavy
+                    )
+                    Text(
+                        text = "Jadwal Akun Ini: $myScheduleText",
+                        fontSize = 12.sp,
+                        color = GateColors.InkSecondary
+                    )
+                }
+
+                Text(
+                    text = "Catatan: Masa tenggang ganti shift otomatis terbuka 30 menit sebelum & sesudah jam 08:00 dan 20:00 WIB (07:30-08:30 dan 19:30-20:30 WIB).",
+                    fontSize = 11.sp,
+                    color = GateColors.InkSecondary
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSwitchAccount,
+                colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy)
+            ) {
+                Text("Ganti Akun", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onRefreshJadwal,
+                    enabled = !isRefreshing
+                ) {
+                    Text(if (isRefreshing) "Memuat..." else "Muat Ulang")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Tutup")
+                }
+            }
+        }
+    )
 }
 
 @Composable
