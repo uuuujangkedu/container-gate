@@ -1340,13 +1340,22 @@ private fun TransactionCard(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                    Text(
-                        text = SyncApiService.formatDisplayTime(tx.displayTimeMillis),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = GateColors.InkPrimary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = SyncApiService.formatDisplayTime(tx.displayTimeMillis),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = GateColors.InkPrimary
+                        )
+                        Text(
+                            text = formatCompactDateLabel(tx.shiftDate),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp,
+                            color = GateColors.InkSecondary
+                        )
+                    }
                     StatusBadge(
                         text = tx.direction,
                         bg = if (isIn) GateColors.EmeraldBg else GateColors.CobaltBg,
@@ -1486,6 +1495,16 @@ private fun TransactionCard(
             }
         }
     }
+}
+
+private fun formatCompactDateLabel(ymd: String): String {
+    val parts = ymd.split("-")
+    if (parts.size != 3) return ymd
+    val monthIdx = (parts[1].toIntOrNull() ?: return ymd) - 1
+    val day = parts[2].toIntOrNull() ?: return ymd
+    val months = arrayOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+    val monthName = months.getOrNull(monthIdx) ?: return ymd
+    return "$day $monthName"
 }
 
 @Composable

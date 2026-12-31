@@ -213,6 +213,7 @@ class GateRepository(
         licensePlate: String,
         direction: String,
         displayTimeMillis: Long,
+        explicitShiftDate: String? = null,
         truckPhotoPath: String,
         containers: List<ContainerDraft>
     ): TransactionWithContainers {
@@ -220,11 +221,19 @@ class GateRepository(
         val officer = sessionPreferences.getCurrent().officerName.ifBlank { shift.officerName }
         val now = System.currentTimeMillis()
         val capturedMillis = existingCapturedAtMillis ?: now
-        val effectiveShiftDate = resolveTransactionDate(
-            shiftDate = shift.shiftDate,
-            shiftType = shift.shiftType,
-            capturedAtMillis = capturedMillis,
-            displayTimeMillis = displayTimeMillis
+        val effectiveShiftDate = explicitShiftDate
+            ?.trim()
+            ?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+            ?: resolveTransactionDate(
+                shiftDate = shift.shiftDate,
+                shiftType = shift.shiftType,
+                capturedAtMillis = capturedMillis,
+                displayTimeMillis = displayTimeMillis
+            )
+        val normalizedDisplayMillis = SyncApiService.parseDisplayTimeMillis(
+            shiftDate = effectiveShiftDate,
+            displayTime = SyncApiService.formatDisplayTime(displayTimeMillis),
+            fallbackMillis = displayTimeMillis
         )
 
         val txEntity = GateTransactionEntity(
@@ -237,7 +246,7 @@ class GateRepository(
             licensePlate = licensePlate.uppercase().replace(Regex("\\s+"), ""),
             direction = direction,
             capturedAtMillis = capturedMillis,
-            displayTimeMillis = displayTimeMillis,
+            displayTimeMillis = normalizedDisplayMillis,
             truckPhotoPath = truckPhotoPath,
             syncStatus = SyncStatus.PENDING,
             remoteRecordId = existingRemoteId,

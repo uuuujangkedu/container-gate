@@ -1,5 +1,6 @@
 package com.containergate.ocr.ui
 
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ZoomIn
@@ -54,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -90,7 +93,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private sealed interface GalleryTarget {
     data object Truck : GalleryTarget
@@ -119,6 +125,7 @@ fun ConfirmTransactionScreen(
 
     val existing = input.existingTx
     val capture = input.captureBundle
+    val activeShift by repository.observeActiveShift().collectAsState(initial = null)
 
     var direction by remember {
         mutableStateOf(existing?.transaction?.direction ?: input.initialDirection)
@@ -126,6 +133,13 @@ fun ConfirmTransactionScreen(
     var displayTimeMillis by remember {
         mutableLongStateOf(existing?.transaction?.displayTimeMillis ?: System.currentTimeMillis())
     }
+    var transactionDate by remember {
+        mutableStateOf(
+            existing?.transaction?.shiftDate
+                ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(displayTimeMillis))
+        )
+    }
+    var isDateManuallyEdited by remember { mutableStateOf(existing != null) }
     var licensePlate by remember {
         mutableStateOf(
             (existing?.transaction?.licensePlate
@@ -314,6 +328,7 @@ fun ConfirmTransactionScreen(
                 licensePlate = licensePlate.uppercase().replace(Regex("\\s+"), ""),
                 direction = direction,
                 displayTimeMillis = displayTimeMillis,
+                explicitShiftDate = transactionDate,
                 truckPhotoPath = truckPhotoPath,
                 containers = validatedDrafts
             )
@@ -476,44 +491,111 @@ fun ConfirmTransactionScreen(
                         }
                     }
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column {
-                            Text("Jam Transaksi", fontSize = 12.sp, color = GateColors.InkSecondary)
+                            Text("Tanggal & Jam Transaksi", fontSize = 12.sp, color = GateColors.InkSecondary)
                             Text(
-                                text = SyncApiService.formatDisplayTime(displayTimeMillis),
+                                text = "$transactionDate  |  ${SyncApiService.formatDisplayTime(displayTimeMillis)}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp,
+                                fontSize = 18.sp,
                                 color = GateColors.InkPrimary
                             )
                         }
-                        OutlinedButton(
-                            onClick = {
-                                val cal = Calendar.getInstance().apply { timeInMillis = displayTimeMillis }
-                                TimePickerDialog(
-                                    context,
-                                    { _, hour, minute ->
-                                        val updated = Calendar.getInstance().apply {
-                                            timeInMillis = displayTimeMillis
-                                            set(Calendar.HOUR_OF_DAY, hour)
-                                            set(Calendar.MINUTE, minute)
-                                        }
-                                        displayTimeMillis = updated.timeInMillis
-                                    },
-                                    cal.get(Calendar.HOUR_OF_DAY),
-                                    cal.get(Calendar.MINUTE),
-                                    true
-                                ).show()
-                            },
-                            shape = RoundedCornerShape(8.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Ubah Jam", fontWeight = FontWeight.SemiBold)
+                            OutlinedButton(
+                                onClick = {
+                                    val parts = transactionDate.split("-")
+                                    val cal = Calendar.getInstance().apply {
+                                        if (parts.size == 3) {
+                                            val y = parts[0].toIntOrNull()
+                                            val m = parts[1].toIntOrNull()
+                                            val d = parts[2].toIntOrNull()
+                                            if (y != null && m != null && d != null) {
+                                                set(Calendar.YEAR, y)
+                                                set(Calendar.MONTH, m - 1)
+                                                set(Calendar.DAY_OF_MONTH, d)
+                                            }
+                                        }
+                                    }
+                                    DatePickerDialog(
+                                        context,
+                                        { _, year, monthZeroBased, dayOfMonth ->
+                                            val pickedDate = String.format(
+                                                Locale.US,
+                                                "%04d-%02d-%02d",
+                                                year,
+                                                monthZeroBased + 1,
+                                                dayOfMonth
+                                            )
+                                            transactionDate = pickedDate
+                                            isDateManuallyEdited = true
+                                            displayTimeMillis = SyncApiService.parseDisplayTimeMillis(
+                                                shiftDate = pickedDate,
+                                                displayTime = SyncApiService.formatDisplayTime(displayTimeMillis),
+                                                fallbackMillis = displayTimeMillis
+                                            )
+                                        },
+                                        cal.get(Calendar.YEAR),
+                                        cal.get(Calendar.MONTH),
+                                        cal.get(Calendar.DAY_OF_MONTH)
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Ubah Tanggal", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val cal = Calendar.getInstance().apply { timeInMillis = displayTimeMillis }
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            val updated = Calendar.getInstance().apply {
+                                                timeInMillis = displayTimeMillis
+                                                set(Calendar.HOUR_OF_DAY, hour)
+                                                set(Calendar.MINUTE, minute)
+                                            }
+                                            val nextMillis = updated.timeInMillis
+                                            if (!isDateManuallyEdited) {
+                                                val shift = activeShift
+                                                if (shift != null) {
+                                                    transactionDate = GateRepository.resolveTransactionDate(
+                                                        shiftDate = shift.shiftDate,
+                                                        shiftType = shift.shiftType,
+                                                        capturedAtMillis = existing?.transaction?.capturedAtMillis ?: System.currentTimeMillis(),
+                                                        displayTimeMillis = nextMillis
+                                                    )
+                                                }
+                                            }
+                                            displayTimeMillis = SyncApiService.parseDisplayTimeMillis(
+                                                shiftDate = transactionDate,
+                                                displayTime = String.format(Locale.US, "%02d:%02d", hour, minute),
+                                                fallbackMillis = nextMillis
+                                            )
+                                        },
+                                        cal.get(Calendar.HOUR_OF_DAY),
+                                        cal.get(Calendar.MINUTE),
+                                        true
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Ubah Jam", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
