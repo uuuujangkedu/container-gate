@@ -18,6 +18,9 @@
     reloadTimer: null,
     deferredInstallPrompt: null,
     pendingDeleteTxId: null,
+    editingTxId: null,
+    editContainers: [],
+    deletedContainerIds: [],
     jadwal: {
       data: null,
       weekOffset: 0,
@@ -96,6 +99,23 @@
     deleteModalDesc: document.getElementById('deleteModalDesc'),
     deleteCancelBtn: document.getElementById('deleteCancelBtn'),
     deleteConfirmBtn: document.getElementById('deleteConfirmBtn'),
+
+    editTxModal: document.getElementById('editTxModal'),
+    editTxForm: document.getElementById('editTxForm'),
+    editTxError: document.getElementById('editTxError'),
+    editTxPhotosBox: document.getElementById('editTxPhotosBox'),
+    editTxPhotosStrip: document.getElementById('editTxPhotosStrip'),
+    editTxPlate: document.getElementById('editTxPlate'),
+    editTxDirection: document.getElementById('editTxDirection'),
+    editTxDate: document.getElementById('editTxDate'),
+    editTxTime: document.getElementById('editTxTime'),
+    editTxShift: document.getElementById('editTxShift'),
+    editTxOfficer: document.getElementById('editTxOfficer'),
+    editTxAddContainerBtn: document.getElementById('editTxAddContainerBtn'),
+    editTxContainersList: document.getElementById('editTxContainersList'),
+    editTxCloseBtn: document.getElementById('editTxCloseBtn'),
+    editTxCancelBtn: document.getElementById('editTxCancelBtn'),
+    editTxSubmitBtn: document.getElementById('editTxSubmitBtn'),
 
     accountModal: document.getElementById('accountModal'),
     accountForm: document.getElementById('accountForm'),
@@ -558,12 +578,20 @@
               <div class="text-sm font-medium text-slate-800">${escapeHtml(tx.officer_name)}</div>
             </td>
             <td class="py-3.5 pl-2 pr-4 align-top text-right whitespace-nowrap">
-              <button
-                type="button"
-                data-delete-tx="${escapeHtml(tx.id)}"
-                aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
-                class="min-h-[32px] px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 transition-colors"
-              >Hapus</button>
+              <div class="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-edit-tx="${escapeHtml(tx.id)}"
+                  aria-label="Edit transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                  class="min-h-[32px] px-2.5 py-1 rounded border border-harbor-700/30 bg-harbor-50 hover:bg-blue-100 text-xs font-semibold text-harbor-900 transition-colors"
+                >Edit</button>
+                <button
+                  type="button"
+                  data-delete-tx="${escapeHtml(tx.id)}"
+                  aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                  class="min-h-[32px] px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 transition-colors"
+                >Hapus</button>
+              </div>
             </td>
           </tr>
         `;
@@ -618,6 +646,12 @@
               ${renderPhotosMarkup(tx, photos)}
               <div class="flex flex-wrap items-center gap-2 ml-auto">
                 <span class="text-xs text-slate-600">Petugas: <strong class="text-slate-800">${escapeHtml(tx.officer_name)}</strong></span>
+                <button
+                  type="button"
+                  data-edit-tx="${escapeHtml(tx.id)}"
+                  aria-label="Edit transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                  class="min-h-[40px] px-3 rounded-lg border border-harbor-700/30 bg-harbor-50 hover:bg-blue-100 text-xs font-semibold text-harbor-900"
+                >Edit</button>
                 <button
                   type="button"
                   data-delete-tx="${escapeHtml(tx.id)}"
@@ -776,7 +810,9 @@
 
   function closeLightbox() {
     el.lightboxModal.classList.add('hidden');
-    document.body.style.overflow = '';
+    if (!el.editTxModal || el.editTxModal.classList.contains('hidden')) {
+      document.body.style.overflow = '';
+    }
   }
 
   function openDeleteModal(txId) {
@@ -798,6 +834,338 @@
     state.pendingDeleteTxId = null;
     el.deleteModal.classList.add('hidden');
     document.body.style.overflow = '';
+  }
+
+  function isIso6346Valid(rawCode) {
+    const code = compactCode(rawCode);
+    if (!/^[A-Z]{4}\d{7}$/.test(code)) return false;
+    const letterVals = {
+      A: 10, B: 12, C: 13, D: 14, E: 15, F: 16, G: 17, H: 18, I: 19,
+      J: 20, K: 21, L: 23, M: 24, N: 25, O: 26, P: 27, Q: 28, R: 29,
+      S: 30, T: 31, U: 32, V: 34, W: 35, X: 36, Y: 37, Z: 38,
+    };
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+      const ch = code[i];
+      const val = i < 4 ? letterVals[ch] : Number(ch);
+      sum += val * Math.pow(2, i);
+    }
+    const expected = (sum % 11) % 10;
+    return expected === Number(code[10]);
+  }
+
+  function inferFromIsoCode(rawIso) {
+    const iso = compactCode(rawIso);
+    if (iso.length < 2) return {};
+    const out = {};
+    if (iso[0] === '2') out.size_feet = "20'";
+    else if (iso[0] === '4' || iso[0] === 'L') out.size_feet = "40'";
+    if (iso.length >= 3) {
+      const t = iso[2];
+      if (t === 'R') out.container_type = 'REEFER';
+      else if (t === 'U') out.container_type = 'OPEN_TOP';
+      else if (t === 'P') out.container_type = 'FLAT_RACK';
+      else if (t === 'T') out.container_type = 'TANK';
+      else if (t === 'G') out.container_type = 'DRY';
+    }
+    return out;
+  }
+
+  function showEditTxError(message) {
+    if (!el.editTxError) return;
+    if (!message) {
+      el.editTxError.classList.add('hidden');
+      el.editTxError.textContent = '';
+      return;
+    }
+    el.editTxError.textContent = message;
+    el.editTxError.classList.remove('hidden');
+  }
+
+  function renderEditTxContainers() {
+    if (!el.editTxContainersList) return;
+    if (el.editTxAddContainerBtn) {
+      el.editTxAddContainerBtn.classList.toggle('hidden', state.editContainers.length >= 2);
+    }
+
+    el.editTxContainersList.innerHTML = state.editContainers
+      .map((item, idx) => {
+        const num = compactCode(item.container_number || '');
+        const valid = isIso6346Valid(num);
+        const badgeHtml = num
+          ? (valid
+            ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">ISO Valid</span>'
+            : '<span class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Cek Digit</span>')
+          : '';
+        const typeVal = item.container_type || 'DRY';
+        const sizeVal = item.size_feet === "20'" ? "20'" : "40'";
+        const loadVal = item.load_status === 'MT' ? 'MT' : 'FL';
+
+        return `
+          <div data-edit-cidx="${idx}" class="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-bold text-harbor-900">Kontainer #${idx + 1}</span>
+                <span data-edit-iso-badge="${idx}">${badgeHtml}</span>
+              </div>
+              ${
+                state.editContainers.length > 1
+                  ? `<button type="button" data-remove-edit-cidx="${idx}" class="min-h-[30px] px-2.5 py-0.5 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700">Hapus #${idx + 1}</button>`
+                  : ''
+              }
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">No. Kontainer</label>
+                <input
+                  type="text"
+                  data-edit-field="container_number"
+                  data-edit-idx="${idx}"
+                  value="${escapeHtml(num)}"
+                  placeholder="MSKU1234567"
+                  class="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-bold uppercase text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Kode ISO (opsional)</label>
+                <input
+                  type="text"
+                  data-edit-field="iso_code"
+                  data-edit-idx="${idx}"
+                  value="${escapeHtml(compactCode(item.iso_code || ''))}"
+                  placeholder="45G1 / 22G1"
+                  maxlength="6"
+                  class="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono font-semibold uppercase text-sm text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Ukuran</label>
+                <select
+                  data-edit-field="size_feet"
+                  data-edit-idx="${idx}"
+                  class="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                >
+                  <option value="20'" ${sizeVal === "20'" ? 'selected' : ''}>20'</option>
+                  <option value="40'" ${sizeVal === "40'" ? 'selected' : ''}>40'</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Muatan</label>
+                <select
+                  data-edit-field="load_status"
+                  data-edit-idx="${idx}"
+                  class="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                >
+                  <option value="FL" ${loadVal === 'FL' ? 'selected' : ''}>FL (Full)</option>
+                  <option value="MT" ${loadVal === 'MT' ? 'selected' : ''}>MT (Empty)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Tipe</label>
+                <select
+                  data-edit-field="container_type"
+                  data-edit-idx="${idx}"
+                  class="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                >
+                  <option value="DRY" ${typeVal === 'DRY' ? 'selected' : ''}>DRY</option>
+                  <option value="REEFER" ${typeVal === 'REEFER' ? 'selected' : ''}>REEFER</option>
+                  <option value="OPEN_TOP" ${typeVal === 'OPEN_TOP' ? 'selected' : ''}>OPEN TOP</option>
+                  <option value="FLAT_RACK" ${typeVal === 'FLAT_RACK' ? 'selected' : ''}>FLAT RACK</option>
+                  <option value="TANK" ${typeVal === 'TANK' ? 'selected' : ''}>TANK</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function openEditTxModal(txId) {
+    const tx = state.transactions.find((t) => t.id === txId);
+    if (!tx || !el.editTxModal) return;
+
+    const items = (state.containersByTx.get(tx.id) || [])
+      .slice()
+      .sort((a, b) => a.sequence_order - b.sequence_order);
+    const photos = collectTxPhotos(tx, items);
+
+    state.editingTxId = tx.id;
+    state.deletedContainerIds = [];
+    state.editContainers = items.length
+      ? items.map((c) => ({
+          id: c.id,
+          client_item_id: c.client_item_id || '',
+          container_number: compactCode(c.container_number || ''),
+          iso_code: compactCode(c.iso_code || ''),
+          size_feet: c.size_feet === "20'" ? "20'" : "40'",
+          load_status: c.load_status === 'MT' ? 'MT' : 'FL',
+          container_type: c.container_type || 'DRY',
+        }))
+      : [
+          {
+            id: null,
+            client_item_id: '',
+            container_number: '',
+            iso_code: '',
+            size_feet: "40'",
+            load_status: 'FL',
+            container_type: 'DRY',
+          },
+        ];
+
+    showEditTxError('');
+    el.editTxPlate.value = compactCode(tx.license_plate || '');
+    el.editTxDirection.value = tx.direction === 'OUT' ? 'OUT' : 'IN';
+    el.editTxDate.value = String(tx.shift_date || '').trim();
+    const rawTime = String(tx.display_time || '00:00').trim();
+    el.editTxTime.value = /^\d{2}:\d{2}/.test(rawTime) ? rawTime.slice(0, 5) : '00:00';
+    el.editTxShift.value = tx.shift_type === 'MALAM' ? 'MALAM' : 'PAGI';
+    el.editTxOfficer.value = tx.officer_name || '';
+
+    if (photos.length && el.editTxPhotosBox && el.editTxPhotosStrip) {
+      el.editTxPhotosBox.classList.remove('hidden');
+      el.editTxPhotosStrip.innerHTML = photos
+        .map(
+          (p, i) => `
+          <button
+            type="button"
+            data-edit-photo-idx="${i}"
+            class="group relative w-16 h-16 rounded-lg overflow-hidden border border-slate-300 bg-slate-100 hover:border-cargo-600 shrink-0"
+            title="Perbesar ${escapeHtml(p.label)}"
+          >
+            <img src="${escapeHtml(p.thumbUrl)}" alt="${escapeHtml(p.label)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+            <span class="absolute bottom-0 inset-x-0 bg-slate-900/75 text-[9px] text-white font-semibold px-1 py-0.5 truncate">${escapeHtml(p.shortTag)}</span>
+          </button>`
+        )
+        .join('');
+    } else if (el.editTxPhotosBox) {
+      el.editTxPhotosBox.classList.add('hidden');
+      if (el.editTxPhotosStrip) el.editTxPhotosStrip.innerHTML = '';
+    }
+
+    renderEditTxContainers();
+    el.editTxModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    el.editTxPlate.focus();
+  }
+
+  function closeEditTxModal() {
+    if (!el.editTxModal) return;
+    state.editingTxId = null;
+    state.editContainers = [];
+    state.deletedContainerIds = [];
+    el.editTxModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  async function submitEditTxForm(e) {
+    e.preventDefault();
+    const txId = state.editingTxId;
+    if (!txId) return;
+
+    const plate = compactCode(el.editTxPlate.value);
+    const direction = el.editTxDirection.value === 'OUT' ? 'OUT' : 'IN';
+    const shiftDate = String(el.editTxDate.value || '').trim();
+    const displayTime = String(el.editTxTime.value || '').trim();
+    const shiftType = el.editTxShift.value === 'MALAM' ? 'MALAM' : 'PAGI';
+    const officerName = String(el.editTxOfficer.value || '').trim();
+
+    if (!plate) {
+      showEditTxError('No. Polisi (Nopol) tidak boleh kosong.');
+      el.editTxPlate.focus();
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(shiftDate)) {
+      showEditTxError('Tanggal transaksi harus valid (YYYY-MM-DD).');
+      el.editTxDate.focus();
+      return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(displayTime)) {
+      showEditTxError('Jam transaksi harus valid (HH:MM).');
+      el.editTxTime.focus();
+      return;
+    }
+    if (!officerName) {
+      showEditTxError('Nama petugas tidak boleh kosong.');
+      el.editTxOfficer.focus();
+      return;
+    }
+
+    const cleanedContainers = state.editContainers.map((c) => ({
+      ...c,
+      container_number: compactCode(c.container_number || ''),
+      iso_code: compactCode(c.iso_code || ''),
+    }));
+    const validContainers = cleanedContainers.filter((c) => c.container_number.length > 0);
+    if (!validContainers.length) {
+      showEditTxError('Minimal 1 nomor kontainer harus diisi.');
+      return;
+    }
+
+    showEditTxError('');
+    el.editTxSubmitBtn.disabled = true;
+    el.editTxSubmitBtn.textContent = 'Menyimpan...';
+
+    try {
+      await pb.collection('gate_transactions').update(txId, {
+        license_plate: plate,
+        direction,
+        shift_date: shiftDate,
+        display_time: displayTime,
+        shift_type: shiftType,
+        officer_name: officerName,
+      });
+
+      // Delete any removed container items (e.g. removed container #2 or cleared existing item)
+      const idsToDelete = new Set(state.deletedContainerIds);
+      cleanedContainers.forEach((c) => {
+        if (c.id && !c.container_number) idsToDelete.add(c.id);
+      });
+      for (const delId of idsToDelete) {
+        await pb.collection('container_items').delete(delId);
+      }
+
+      // Update existing or create new container items
+      for (let i = 0; i < validContainers.length; i++) {
+        const c = validContainers[i];
+        const payload = {
+          transaction: txId,
+          sequence_order: i + 1,
+          container_number: c.container_number,
+          iso_code: c.iso_code,
+          size_feet: c.size_feet === "20'" ? "20'" : "40'",
+          load_status: c.load_status === 'MT' ? 'MT' : 'FL',
+          container_type: c.container_type || 'DRY',
+          is_iso_valid: isIso6346Valid(c.container_number),
+        };
+        if (c.id) {
+          await pb.collection('container_items').update(c.id, payload);
+        } else {
+          const clientItemId =
+            (window.crypto && typeof window.crypto.randomUUID === 'function')
+              ? window.crypto.randomUUID()
+              : `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          await pb.collection('container_items').create({
+            ...payload,
+            client_item_id: clientItemId,
+          });
+        }
+      }
+
+      closeEditTxModal();
+      await loadAllData({ silent: true });
+      showToast(`Transaksi ${plate} berhasil diperbarui.`);
+    } catch (err) {
+      showEditTxError(err?.message || 'Gagal menyimpan perubahan transaksi.');
+    } finally {
+      el.editTxSubmitBtn.disabled = false;
+      el.editTxSubmitBtn.textContent = 'Simpan Perubahan';
+    }
   }
 
   function openAccountModal() {
@@ -1453,6 +1821,12 @@
       return;
     }
 
+    const editBtn = e.target.closest('[data-edit-tx]');
+    if (editBtn) {
+      openEditTxModal(editBtn.getAttribute('data-edit-tx'));
+      return;
+    }
+
     const delBtn = e.target.closest('[data-delete-tx]');
     if (delBtn) {
       openDeleteModal(delBtn.getAttribute('data-delete-tx'));
@@ -1492,6 +1866,98 @@
     if (e.target === el.deleteModal) closeDeleteModal();
   });
 
+  // Edit Transaction modal listeners
+  if (el.editTxCloseBtn) el.editTxCloseBtn.addEventListener('click', closeEditTxModal);
+  if (el.editTxCancelBtn) el.editTxCancelBtn.addEventListener('click', closeEditTxModal);
+  if (el.editTxForm) el.editTxForm.addEventListener('submit', submitEditTxForm);
+  if (el.editTxModal) {
+    el.editTxModal.addEventListener('click', (e) => {
+      if (e.target === el.editTxModal && !el.editTxSubmitBtn.disabled) closeEditTxModal();
+    });
+  }
+  if (el.editTxTime) {
+    el.editTxTime.addEventListener('change', () => {
+      const hour = getDisplayHour(el.editTxTime.value);
+      if (hour >= 8 && hour < 20) el.editTxShift.value = 'PAGI';
+      else if (hour >= 0) el.editTxShift.value = 'MALAM';
+    });
+  }
+  if (el.editTxPhotosStrip) {
+    el.editTxPhotosStrip.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-edit-photo-idx]');
+      if (!btn || !state.editingTxId) return;
+      openLightbox(state.editingTxId, Number(btn.getAttribute('data-edit-photo-idx') || 0));
+    });
+  }
+  if (el.editTxAddContainerBtn) {
+    el.editTxAddContainerBtn.addEventListener('click', () => {
+      if (state.editContainers.length >= 2) return;
+      state.editContainers.push({
+        id: null,
+        client_item_id: '',
+        container_number: '',
+        iso_code: '',
+        size_feet: "20'",
+        load_status: 'FL',
+        container_type: 'DRY',
+      });
+      renderEditTxContainers();
+    });
+  }
+  if (el.editTxContainersList) {
+    el.editTxContainersList.addEventListener('click', (e) => {
+      const rmBtn = e.target.closest('[data-remove-edit-cidx]');
+      if (!rmBtn) return;
+      const idx = Number(rmBtn.getAttribute('data-remove-edit-cidx'));
+      if (!Number.isFinite(idx) || state.editContainers.length <= 1) return;
+      const removed = state.editContainers.splice(idx, 1)[0];
+      if (removed && removed.id) state.deletedContainerIds.push(removed.id);
+      renderEditTxContainers();
+    });
+
+    el.editTxContainersList.addEventListener('input', (e) => {
+      const field = e.target.getAttribute('data-edit-field');
+      const idx = Number(e.target.getAttribute('data-edit-idx'));
+      if (!field || !Number.isFinite(idx) || !state.editContainers[idx]) return;
+      const item = state.editContainers[idx];
+
+      if (field === 'container_number') {
+        item.container_number = compactCode(e.target.value);
+        const badge = el.editTxContainersList.querySelector(`[data-edit-iso-badge="${idx}"]`);
+        if (badge) {
+          badge.innerHTML = item.container_number
+            ? (isIso6346Valid(item.container_number)
+              ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">ISO Valid</span>'
+              : '<span class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Cek Digit</span>')
+            : '';
+        }
+      } else if (field === 'iso_code') {
+        item.iso_code = compactCode(e.target.value);
+        const inferred = inferFromIsoCode(item.iso_code);
+        const card = el.editTxContainersList.querySelector(`[data-edit-cidx="${idx}"]`);
+        if (inferred.size_feet) {
+          item.size_feet = inferred.size_feet;
+          const sizeSel = card && card.querySelector('[data-edit-field="size_feet"]');
+          if (sizeSel) sizeSel.value = inferred.size_feet;
+        }
+        if (inferred.container_type) {
+          item.container_type = inferred.container_type;
+          const typeSel = card && card.querySelector('[data-edit-field="container_type"]');
+          if (typeSel) typeSel.value = inferred.container_type;
+        }
+      }
+    });
+
+    el.editTxContainersList.addEventListener('change', (e) => {
+      const field = e.target.getAttribute('data-edit-field');
+      const idx = Number(e.target.getAttribute('data-edit-idx'));
+      if (!field || !Number.isFinite(idx) || !state.editContainers[idx]) return;
+      if (field === 'size_feet' || field === 'load_status' || field === 'container_type') {
+        state.editContainers[idx][field] = e.target.value;
+      }
+    });
+  }
+
   if (el.jadwalBtn) el.jadwalBtn.addEventListener('click', openJadwalModal);
   if (el.jadwalCloseBtn) el.jadwalCloseBtn.addEventListener('click', closeJadwalModal);
   if (el.jadwalModal) {
@@ -1530,7 +1996,13 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (!el.lightboxModal.classList.contains('hidden')) closeLightbox();
+      if (!el.lightboxModal.classList.contains('hidden')) {
+        closeLightbox();
+        return;
+      }
+      if (el.editTxModal && !el.editTxModal.classList.contains('hidden') && !el.editTxSubmitBtn.disabled) {
+        closeEditTxModal();
+      }
       if (!el.deleteModal.classList.contains('hidden')) closeDeleteModal();
       if (el.accountModal && !el.accountModal.classList.contains('hidden')) closeAccountModal();
       if (el.exportModal && !el.exportModal.classList.contains('hidden')) closeExportModal();
