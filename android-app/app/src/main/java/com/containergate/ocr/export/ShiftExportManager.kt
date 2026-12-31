@@ -110,11 +110,10 @@ class ShiftExportManager(private val context: Context) {
 
     private fun buildDataSheet(name: String, list: List<TransactionWithContainers>): XlsxSheetData {
         val widths = listOf(
-            15.0, 8.0, 8.0, 13.0,
+            5.0, 15.0, 8.0, 8.0, 13.0,
             6.0, 7.0, 13.0, 24.0,
             13.0, 18.0, 10.0, 9.0,
-            12.0, 8.0, 5.0, 14.0,
-            12.0, 24.0
+            12.0, 8.0, 14.0, 12.0, 24.0
         )
         val rows = buildFlatRows(list, includeDayDivider = true)
         return XlsxSheetData(name = name, headers = EXPORT_HEADERS, rows = rows, columnWidths = widths)
@@ -180,11 +179,10 @@ class ShiftExportManager(private val context: Context) {
 
     companion object {
         val EXPORT_HEADERS: List<String> = listOf(
-            "No_Kontainer", "Muatan", "Ukuran", "Nopol",
+            "No", "No_Kontainer", "Muatan", "Ukuran", "Nopol",
             "Arah", "Jam", "Tanggal_Aktual", "Keterangan_Hari",
             "Tanggal_Shift", "Shift", "Tipe", "Kode_ISO",
-            "Valid_ISO", "Urutan", "No", "Petugas",
-            "Status_Sync", "Waktu_Capture"
+            "Valid_ISO", "Urutan", "Petugas", "Status_Sync", "Waktu_Capture"
         )
 
         fun buildFlatRows(
@@ -208,11 +206,10 @@ class ShiftExportManager(private val context: Context) {
                 if (includeDayDivider && lastActualDate != null && tx.shiftDate != lastActualDate) {
                     rows.add(
                         listOf(
-                            "--- GANTI HARI: ${tx.shiftDate} ---", "", "", "",
+                            "", "--- GANTI HARI: ${tx.shiftDate} ---", "", "", "",
                             "", "00:00", tx.shiftDate, "Ganti Hari (+1)",
                             shiftStartDate, shiftLabel, "", "",
-                            "", "", "", "",
-                            "", ""
+                            "", "", "", "", ""
                         )
                     )
                 }
@@ -223,17 +220,17 @@ class ShiftExportManager(private val context: Context) {
                 if (items.isEmpty()) {
                     rows.add(
                         listOf(
-                            "", "", "", tx.licensePlate,
+                            (rowNo++).toString(), "", "", "", tx.licensePlate,
                             tx.direction, displayTime, tx.shiftDate, dayNote,
                             shiftStartDate, shiftLabel, "", "",
-                            "", "", (rowNo++).toString(), tx.officerName,
-                            tx.syncStatus, capturedIso
+                            "", "", tx.officerName, tx.syncStatus, capturedIso
                         )
                     )
                 } else {
                     for (item in items) {
                         rows.add(
                             listOf(
+                                (rowNo++).toString(),
                                 item.containerNumber,
                                 item.loadStatus,
                                 item.sizeFeet,
@@ -248,7 +245,6 @@ class ShiftExportManager(private val context: Context) {
                                 item.isoCode.orEmpty(),
                                 if (item.isIsoValid) "VALID" else "CEK_MANUAL",
                                 item.sequenceOrder.toString(),
-                                (rowNo++).toString(),
                                 tx.officerName,
                                 tx.syncStatus,
                                 capturedIso

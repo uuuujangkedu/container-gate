@@ -19,10 +19,10 @@ import java.util.zip.ZipFile
 class ShiftDateAndXlsxTest {
 
     @Test
-    fun `exports columns starting with container load size and plate`() {
+    fun `exports columns starting with no container load size and plate`() {
         assertEquals(
-            listOf("No_Kontainer", "Muatan", "Ukuran", "Nopol"),
-            ShiftExportManager.EXPORT_HEADERS.take(4)
+            listOf("No", "No_Kontainer", "Muatan", "Ukuran", "Nopol"),
+            ShiftExportManager.EXPORT_HEADERS.take(5)
         )
         val t = timeAt(2026, Calendar.DECEMBER, 30, 22, 15)
         val tx = GateTransactionEntity(
@@ -54,7 +54,7 @@ class ShiftDateAndXlsxTest {
         val rows = ShiftExportManager.buildFlatRows(listOf(TransactionWithContainers(tx, listOf(item))), false)
         assertEquals(1, rows.size)
         assertEquals(ShiftExportManager.EXPORT_HEADERS.size, rows[0].size)
-        assertEquals(listOf("EGSU1285244", "FL", "40'", "B9216UIZ"), rows[0].take(4))
+        assertEquals(listOf("1", "EGSU1285244", "FL", "40'", "B9216UIZ"), rows[0].take(5))
     }
 
     private fun timeAt(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {

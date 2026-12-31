@@ -922,6 +922,7 @@
     });
 
     const headers = [
+      'No',
       'No_Kontainer',
       'Muatan',
       'Ukuran',
@@ -936,7 +937,6 @@
       'Kode_ISO',
       'Valid_ISO',
       'Urutan_Kontainer',
-      'No',
       'Petugas',
       'Status_Input',
       'Waktu_Capture',
@@ -950,6 +950,7 @@
       const meta = getShiftMeta(tx);
       if (includeDayDivider && lastActualDate && meta.actualDate !== lastActualDate) {
         dataRows.push([
+          '',
           `--- GANTI HARI: ${meta.actualDate} ---`,
           '', '', '',
           '',
@@ -958,7 +959,7 @@
           'Ganti Hari (+1)',
           meta.shiftStartDate,
           meta.shiftLabel,
-          '', '', '', '', '', '', '', '',
+          '', '', '', '', '', '', '',
         ]);
       }
       lastActualDate = meta.actualDate;
@@ -967,6 +968,7 @@
       const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
       if (items.length === 0) {
         dataRows.push([
+          rowNo++,
           '',
           '',
           '',
@@ -981,7 +983,6 @@
           '',
           '',
           '',
-          rowNo++,
           tx.officer_name,
           tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
           tx.captured_at,
@@ -989,6 +990,7 @@
       } else {
         for (const item of items) {
           dataRows.push([
+            rowNo++,
             compactCode(item.container_number),
             item.load_status,
             item.size_feet,
@@ -1003,7 +1005,6 @@
             item.iso_code || '',
             item.is_iso_valid ? 'VALID' : 'CEK_MANUAL',
             item.sequence_order,
-            rowNo++,
             tx.officer_name,
             tx.is_processed_by_planner ? 'Sudah Diinput' : 'Belum Diinput',
             tx.captured_at,
@@ -1068,11 +1069,10 @@
 
       const wb = XLSX.utils.book_new();
       const colWidths = [
-        { wch: 15 }, { wch: 8 }, { wch: 8 }, { wch: 13 },
+        { wch: 5 }, { wch: 15 }, { wch: 8 }, { wch: 8 }, { wch: 13 },
         { wch: 6 }, { wch: 7 }, { wch: 13 }, { wch: 24 },
         { wch: 13 }, { wch: 18 }, { wch: 10 }, { wch: 9 },
-        { wch: 11 }, { wch: 8 }, { wch: 5 }, { wch: 14 },
-        { wch: 14 }, { wch: 24 },
+        { wch: 11 }, { wch: 8 }, { wch: 14 }, { wch: 14 }, { wch: 24 },
       ];
 
       function appendSheet(name, txSubset) {
