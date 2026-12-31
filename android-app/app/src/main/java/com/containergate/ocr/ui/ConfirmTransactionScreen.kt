@@ -8,7 +8,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +40,9 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,8 +65,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,13 +77,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.containergate.ocr.data.local.ContainerSize
 import com.containergate.ocr.data.local.ContainerType
@@ -304,6 +315,102 @@ fun ConfirmTransactionScreen(
         )
     }
 
+    fun slotLabel(slotIdx: Int): String = when (slotIdx) {
+        0 -> "Truk"
+        1 -> "Kontainer 1"
+        else -> "Kontainer $slotIdx"
+    }
+
+    fun getSlotPhotoPath(slotIdx: Int): String = when (slotIdx) {
+        0 -> truckPhotoPath
+        else -> containerDrafts.getOrNull(slotIdx - 1)?.containerPhotoPath.orEmpty()
+    }
+
+    fun setSlotPhotoPath(slotIdx: Int, path: String) {
+        if (slotIdx == 0) {
+            truckPhotoPath = path
+        } else {
+            val cIdx = slotIdx - 1
+            if (cIdx in containerDrafts.indices) {
+                containerDrafts[cIdx] = containerDrafts[cIdx].copy(containerPhotoPath = path)
+            }
+        }
+    }
+
+    fun swapPhotoSlots(fromIdx: Int, toIdx: Int) {
+        if (fromIdx == toIdx || isScanningGallery) return
+        val maxSlot = containerDrafts.size
+        if (fromIdx !in 0..maxSlot || toIdx !in 0..maxSlot) return
+
+        val pathFrom = getSlotPhotoPath(fromIdx)
+        val pathTo = getSlotPhotoPath(toIdx)
+        if (pathFrom.isBlank() && pathTo.isBlank()) return
+
+        setSlotPhotoPath(fromIdx, pathTo)
+        setSlotPhotoPath(toIdx, pathFrom)
+
+        isScanningGallery = true
+        scope.launch {
+            val touchedSlots = setOf(fromIdx, toIdx)
+            val knownPlates = if (0 in touchedSlots) {
+                runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
+            } else {
+                emptySet()
+            }
+            val learnedPrefixes = if (touchedSlots.any { it > 0 }) {
+                runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
+            } else {
+                emptySet()
+            }
+
+            if (0 in touchedSlots) {
+                val p = truckPhotoPath
+                if (p.isNotBlank() && !SyncApiService.isRemotePhotoUrl(p)) {
+                    val f = File(p)
+                    if (f.exists()) {
+                        val ocrRes = runCatching { ocrProcessor.scanLicensePlate(f, knownPlates) }.getOrNull()
+                        if (!ocrRes?.licensePlate.isNullOrBlank()) {
+                            licensePlate = ocrRes!!.licensePlate
+                            rawOcrPlate = ocrRes.licensePlate
+                        }
+                    }
+                }
+            }
+
+            for (slotIdx in touchedSlots) {
+                if (slotIdx <= 0) continue
+                val cIdx = slotIdx - 1
+                if (cIdx !in containerDrafts.indices) continue
+                val current = containerDrafts[cIdx]
+                val p = current.containerPhotoPath
+                if (p.isNotBlank() && !SyncApiService.isRemotePhotoUrl(p)) {
+                    val f = File(p)
+                    if (f.exists()) {
+                        val ocrRes = runCatching { ocrProcessor.scanContainer(f, learnedPrefixes) }.getOrNull()
+                        if (ocrRes != null && (ocrRes.containerNumber.isNotBlank() || !ocrRes.isoCode.isNullOrBlank())) {
+                            containerDrafts[cIdx] = current.copy(
+                                containerNumber = ocrRes.containerNumber.ifBlank { current.containerNumber },
+                                isoCode = ocrRes.isoCode?.ifBlank { current.isoCode } ?: current.isoCode,
+                                sizeFeet = if (!ocrRes.isoCode.isNullOrBlank()) ocrRes.sizeFeet else current.sizeFeet,
+                                containerType = if (!ocrRes.isoCode.isNullOrBlank()) ocrRes.containerType else current.containerType,
+                                isIsoValid = if (ocrRes.containerNumber.isNotBlank()) ocrRes.isIsoValid else current.isIsoValid,
+                                rawOcrContainer = ocrRes.containerNumber.takeIf { it.isNotBlank() } ?: current.rawOcrContainer,
+                                rawOcrIso = ocrRes.isoCode?.takeIf { it.isNotBlank() } ?: current.rawOcrIso
+                            )
+                        }
+                    }
+                }
+            }
+
+            isScanningGallery = false
+            Toast.makeText(
+                context,
+                "Foto ${slotLabel(fromIdx)} & ${slotLabel(toIdx)} ditukar dan OCR diperbarui.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     fun saveAndFinish(shareToWa: Boolean) {
         if (licensePlate.isBlank()) {
             Toast.makeText(context, "Nomor polisi wajib diisi.", Toast.LENGTH_SHORT).show()
@@ -444,11 +551,33 @@ fun ConfirmTransactionScreen(
                         color = GateColors.CargoOrange
                     )
                     Text(
-                        text = "Mengimpor & membaca OCR dari foto galeri...",
+                        text = "Membaca ulang OCR foto...",
                         fontSize = 12.sp,
                         color = GateColors.InkSecondary
                     )
                 }
+            }
+
+            val organizerSlots = buildList {
+                add(PhotoSlotItem(0, "Truk", truckPhotoPath))
+                containerDrafts.forEachIndexed { idx, draft ->
+                    add(PhotoSlotItem(idx + 1, "Kont. ${idx + 1}", draft.containerPhotoPath))
+                }
+            }
+            if (organizerSlots.any { hasDisplayablePhoto(it.photoPath) }) {
+                PhotoSlotOrganizerCard(
+                    slots = organizerSlots,
+                    enabled = !isScanningGallery,
+                    onSwap = { fromIdx, toIdx -> swapPhotoSlots(fromIdx, toIdx) },
+                    onPreview = { item ->
+                        if (hasDisplayablePhoto(item.photoPath)) {
+                            zoomPhoto = ZoomPhotoRequest(
+                                title = "Foto ${item.label}",
+                                filePath = item.photoPath
+                            )
+                        }
+                    }
+                )
             }
 
             Card(
@@ -995,6 +1124,245 @@ fun ConfirmTransactionScreen(
                 }
             }
         )
+    }
+}
+
+private data class PhotoSlotItem(
+    val slotIndex: Int,
+    val label: String,
+    val photoPath: String
+)
+
+@Composable
+private fun PhotoSlotOrganizerCard(
+    slots: List<PhotoSlotItem>,
+    enabled: Boolean,
+    onSwap: (fromIdx: Int, toIdx: Int) -> Unit,
+    onPreview: (PhotoSlotItem) -> Unit
+) {
+    val slotRanges = remember { mutableStateMapOf<Int, ClosedFloatingPointRange<Float>>() }
+    var draggingSlotIdx by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var hoveredTargetIdx by remember { mutableStateOf<Int?>(null) }
+
+    fun findTargetSlot(sourceIdx: Int, offsetX: Float): Int? {
+        val sourceRange = slotRanges[sourceIdx] ?: return null
+        val draggedCenter = (sourceRange.start + sourceRange.endInclusive) / 2f + offsetX
+        for ((idx, range) in slotRanges) {
+            if (idx != sourceIdx && draggedCenter in range) {
+                return idx
+            }
+        }
+        return null
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+        border = BorderStroke(1.dp, GateColors.BorderSlate),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Atur Posisi Foto",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = GateColors.InkPrimary
+                    )
+                    Text(
+                        text = "Geser (drag) foto ke kiri/kanan untuk menukar slot & membaca ulang OCR.",
+                        fontSize = 11.sp,
+                        color = GateColors.InkSecondary
+                    )
+                }
+
+                if (slots.size >= 2) {
+                    OutlinedButton(
+                        onClick = { onSwap(0, 1) },
+                        enabled = enabled && (hasDisplayablePhoto(slots[0].photoPath) || hasDisplayablePhoto(slots[1].photoPath)),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = "Tukar foto Truk dan Kontainer 1",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tukar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                slots.forEach { slot ->
+                    val hasPhoto = hasDisplayablePhoto(slot.photoPath)
+                    val isDragging = draggingSlotIdx == slot.slotIndex
+                    val isDropTarget = hoveredTargetIdx == slot.slotIndex && draggingSlotIdx != null
+
+                    val badgeBg = when (slot.slotIndex) {
+                        0 -> GateColors.HarborNavy
+                        1 -> GateColors.CargoOrange
+                        else -> GateColors.CobaltText
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(108.dp)
+                            .zIndex(if (isDragging) 10f else 0f)
+                            .onGloballyPositioned { coords ->
+                                val x = coords.positionInParent().x
+                                slotRanges[slot.slotIndex] = x..(x + coords.size.width.toFloat())
+                            }
+                            .graphicsLayer {
+                                if (isDragging) {
+                                    translationX = dragOffsetX
+                                    scaleX = 1.06f
+                                    scaleY = 1.06f
+                                    shadowElevation = 12f
+                                }
+                            }
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                when {
+                                    isDropTarget -> GateColors.CargoOrange.copy(alpha = 0.14f)
+                                    else -> GateColors.PaperBg
+                                }
+                            )
+                            .border(
+                                width = if (isDragging || isDropTarget) 2.dp else 1.dp,
+                                color = when {
+                                    isDropTarget -> GateColors.CargoOrange
+                                    isDragging -> GateColors.HarborNavy
+                                    else -> GateColors.BorderSlate
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .pointerInput(slot.slotIndex, hasPhoto, enabled) {
+                                if (!enabled || !hasPhoto) return@pointerInput
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        draggingSlotIdx = slot.slotIndex
+                                        dragOffsetX = 0f
+                                        hoveredTargetIdx = null
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetX += dragAmount
+                                        hoveredTargetIdx = findTargetSlot(slot.slotIndex, dragOffsetX)
+                                    },
+                                    onDragEnd = {
+                                        val target = hoveredTargetIdx
+                                        draggingSlotIdx = null
+                                        dragOffsetX = 0f
+                                        hoveredTargetIdx = null
+                                        if (target != null && target != slot.slotIndex) {
+                                            onSwap(slot.slotIndex, target)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        draggingSlotIdx = null
+                                        dragOffsetX = 0f
+                                        hoveredTargetIdx = null
+                                    }
+                                )
+                            }
+                            .clickable(enabled = hasPhoto && draggingSlotIdx == null) {
+                                onPreview(slot)
+                            }
+                    ) {
+                        if (hasPhoto) {
+                            AsyncImage(
+                                model = toCoilPhotoModel(slot.photoPath),
+                                contentDescription = "Geser atau perbesar foto ${slot.label}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isDropTarget) "Lepas di sini" else "Kosong",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDropTarget) GateColors.CargoOrange else GateColors.InkSecondary
+                                )
+                            }
+                        }
+
+                        // Top slot badge + drag grip indicator
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter)
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .background(badgeBg, RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = slot.label,
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (hasPhoto) {
+                                Icon(
+                                    imageVector = Icons.Default.DragIndicator,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        if (isDropTarget && hasPhoto) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(GateColors.CargoOrange.copy(alpha = 0.32f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(GateColors.CargoOrange, RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "Lepas & Tukar",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

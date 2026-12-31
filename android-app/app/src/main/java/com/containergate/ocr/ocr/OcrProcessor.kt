@@ -265,14 +265,20 @@ class OcrProcessor(private val context: Context) {
             AnalyzedPhoto(file, classification)
         }
 
-        // Assign best Truck photo (highest truckScore - containerScore) when > 1 photo or truck-dominant
+        // Assign best Truck photo (highest truckScore - containerScore) when > 1 photo or truck-dominant.
+        // Also handle low-light night truck shots (truckScore=0, containerScore=0) paired with a container shot.
         val truckCandidate = when {
             analyzed.size == 1 -> analyzed.firstOrNull { it.classification.kind == PhotoKind.TRUCK }
             else -> analyzed
                 .filter { it.classification.truckScore > it.classification.containerScore }
                 .maxByOrNull { it.classification.truckScore - it.classification.containerScore }
                 ?: analyzed.maxByOrNull { it.classification.truckScore - it.classification.containerScore }
-                    ?.takeIf { it.classification.truckScore > 0 && analyzed.size >= 2 }
+                    ?.takeIf { best ->
+                        analyzed.size >= 2 && (
+                            best.classification.truckScore > 0 ||
+                                (best.classification.containerScore == 0 && analyzed.any { it.classification.containerScore > 0 })
+                            )
+                    }
         }
 
         val containerCandidates = analyzed.filter { it !== truckCandidate }.take(2)
