@@ -93,6 +93,12 @@ interface GateDao {
         error: String?
     )
 
+    @Query("UPDATE gate_transactions SET isSharedToWa = :shared WHERE id IN (:txIds)")
+    suspend fun updateTransactionsWaShared(txIds: List<Long>, shared: Boolean)
+
+    @Query("UPDATE gate_transactions SET isSharedToWa = :shared, syncStatus = :syncStatus WHERE id = :txId")
+    suspend fun updateTransactionWaSharedWithSync(txId: Long, shared: Boolean, syncStatus: String)
+
     // Containers
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertContainers(items: List<ContainerItemEntity>)

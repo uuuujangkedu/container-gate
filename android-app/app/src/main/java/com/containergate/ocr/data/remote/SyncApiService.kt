@@ -84,6 +84,7 @@ data class RemoteGateTransaction(
     val displayTime: String,
     val truckPhotoUrl: String,
     val rawOcrPlate: String?,
+    val isSharedToWa: Boolean = false,
     val containers: List<RemoteContainerItem>
 )
 
@@ -198,6 +199,7 @@ class SyncApiService {
                 "was_plate_corrected",
                 (!tx.rawOcrPlate.isNullOrBlank() && tx.rawOcrPlate != tx.licensePlate).toString()
             )
+            .addFormDataPart("is_shared_to_wa", tx.isSharedToWa.toString())
 
         if (tx.truckPhotoPath.isNotBlank() && !isRemotePhotoUrl(tx.truckPhotoPath)) {
             val photoFile = File(tx.truckPhotoPath)
@@ -306,6 +308,32 @@ class SyncApiService {
         }
     }
 
+    suspend fun updateTransactionWaShared(
+        serverUrl: String,
+        authToken: String,
+        remoteRecordId: String,
+        isShared: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = serverUrl.trim().trimEnd('/')
+            val payload = JSONObject().put("is_shared_to_wa", isShared).toString()
+            val request = Request.Builder()
+                .url("$baseUrl/api/collections/gate_transactions/records/$remoteRecordId")
+                .header("Authorization", authToken)
+                .patch(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val bodyStr = response.body?.string().orEmpty()
+                    throw IllegalStateException(
+                        parsePocketBaseError(bodyStr, "Update status WA gagal (HTTP ${response.code})")
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun deleteGateTransaction(
         serverUrl: String,
         authToken: String,
@@ -396,6 +424,7 @@ class SyncApiService {
                     displayTime = displayTime,
                     truckPhotoUrl = truckPhotoUrl,
                     rawOcrPlate = obj.optString("raw_ocr_plate", "").trim().ifBlank { null },
+                    isSharedToWa = obj.optBoolean("is_shared_to_wa", false),
                     containers = emptyList()
                 )
             }

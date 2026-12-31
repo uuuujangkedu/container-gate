@@ -121,6 +121,7 @@ private enum class DashboardFilter(val label: String) {
     ALL("Semua"),
     IN("Masuk (IN)"),
     OUT("Keluar (OUT)"),
+    UNSHARED_WA("Belum WA"),
     UNSYNCED("Belum Sync")
 }
 
@@ -261,6 +262,7 @@ fun DashboardScreen(
         scope.launch {
             try {
                 whatsAppShareHelper.shareTransaction(item)
+                repository.setTransactionsWaShared(listOf(item.transaction.id), true)
             } finally {
                 isPreparingWaShare = false
                 onAfterLaunch()
@@ -274,6 +276,7 @@ fun DashboardScreen(
         scope.launch {
             try {
                 whatsAppShareHelper.shareBatchTransactions(items)
+                repository.setTransactionsWaShared(items.map { it.transaction.id }, true)
             } finally {
                 isPreparingWaShare = false
             }
@@ -301,6 +304,7 @@ fun DashboardScreen(
                 DashboardFilter.ALL -> true
                 DashboardFilter.IN -> tx.direction == DirectionType.IN
                 DashboardFilter.OUT -> tx.direction == DirectionType.OUT
+                DashboardFilter.UNSHARED_WA -> !tx.isSharedToWa
                 DashboardFilter.UNSYNCED -> tx.syncStatus != SyncStatus.SYNCED
             }
             if (!filterMatch) return@filter false
@@ -745,12 +749,18 @@ fun DashboardScreen(
                         shape = RoundedCornerShape(10.dp)
                     )
 
+                    val unsharedWaCount = transactions.count { !it.transaction.isSharedToWa }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(DashboardFilter.entries) { filter ->
+                            val chipLabel = if (filter == DashboardFilter.UNSHARED_WA && unsharedWaCount > 0) {
+                                "${filter.label} ($unsharedWaCount)"
+                            } else {
+                                filter.label
+                            }
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
-                                label = { Text(filter.label, fontSize = 12.sp) }
+                                label = { Text(chipLabel, fontSize = 12.sp) }
                             )
                         }
                     }
@@ -801,6 +811,21 @@ fun DashboardScreen(
                         },
                         onPhotoClick = { req -> zoomPhoto = req },
                         onWhatsAppClick = { launchSingleWaShare(item) },
+                        onToggleWaShared = {
+                            val nextShared = !item.transaction.isSharedToWa
+                            scope.launch {
+                                repository.setTransactionsWaShared(listOf(txId), nextShared)
+                                Toast.makeText(
+                                    context,
+                                    if (nextShared) {
+                                        "${item.transaction.licensePlate} ditandai sudah dikirim WA."
+                                    } else {
+                                        "${item.transaction.licensePlate} ditandai belum dikirim WA."
+                                    },
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
                         onEditClick = { onEditTransaction(txId) },
                         onDeleteClick = { pendingDeleteTx = item }
                     )
@@ -1175,6 +1200,8 @@ private fun ShiftSummaryCard(
     val c40 = in40 + out40
     val fl = allContainers.count { it.loadStatus == LoadStatus.FL }
     val mt = allContainers.count { it.loadStatus == LoadStatus.MT }
+    val waSent = transactions.count { it.transaction.isSharedToWa }
+    val waUnsent = totalTrucks - waSent
 
     Card(
         colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
@@ -1254,6 +1281,29 @@ private fun ShiftSummaryCard(
                     color = GateColors.CobaltText
                 )
             }
+
+            if (totalTrucks > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Status Kirim WA: $waSent/$totalTrucks terkirim",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (waUnsent == 0) GateColors.EmeraldText else GateColors.InkSecondary
+                    )
+                    if (waUnsent > 0) {
+                        Text(
+                            text = "$waUnsent belum WA",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GateColors.AmberText
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1282,6 +1332,7 @@ private fun TransactionCard(
     onLongPress: () -> Unit,
     onPhotoClick: (ZoomPhotoRequest) -> Unit,
     onWhatsAppClick: () -> Unit,
+    onToggleWaShared: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -1374,7 +1425,26 @@ private fun TransactionCard(
                     )
                 }
 
-                StatusBadge(text = syncLabel, bg = syncBg, fg = syncFg)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (tx.isSharedToWa) GateColors.EmeraldBg else GateColors.AmberBg)
+                            .clickable { onToggleWaShared() }
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (tx.isSharedToWa) "WA Terkirim" else "Belum WA",
+                            color = if (tx.isSharedToWa) GateColors.EmeraldText else GateColors.AmberText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    StatusBadge(text = syncLabel, bg = syncBg, fg = syncFg)
+                }
             }
 
             HorizontalDivider(color = GateColors.BorderSlate)
@@ -1485,15 +1555,29 @@ private fun TransactionCard(
                         Spacer(Modifier.width(4.dp))
                         Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
-                        onClick = onWhatsAppClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("WA", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (tx.isSharedToWa) {
+                        OutlinedButton(
+                            onClick = onWhatsAppClick,
+                            border = BorderStroke(1.dp, GateColors.EmeraldText.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GateColors.EmeraldText),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WA Lagi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Button(
+                            onClick = onWhatsAppClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WA", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

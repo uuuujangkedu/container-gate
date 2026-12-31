@@ -123,7 +123,8 @@ class GateRepository(
                     syncStatus = SyncStatus.SYNCED,
                     remoteRecordId = rTx.remoteId,
                     lastSyncError = null,
-                    rawOcrPlate = rTx.rawOcrPlate
+                    rawOcrPlate = rTx.rawOcrPlate,
+                    isSharedToWa = rTx.isSharedToWa
                 )
                 val itemEntities = rTx.containers.map { rItem ->
                     ContainerItemEntity(
@@ -214,6 +215,7 @@ class GateRepository(
         direction: String,
         displayTimeMillis: Long,
         explicitShiftDate: String? = null,
+        isSharedToWa: Boolean = false,
         truckPhotoPath: String,
         containers: List<ContainerDraft>
     ): TransactionWithContainers {
@@ -251,7 +253,8 @@ class GateRepository(
             syncStatus = SyncStatus.PENDING,
             remoteRecordId = existingRemoteId,
             lastSyncError = null,
-            rawOcrPlate = rawOcrPlate
+            rawOcrPlate = rawOcrPlate,
+            isSharedToWa = isSharedToWa
         )
 
         val containerEntities = containers.mapIndexed { idx, draft ->
@@ -306,6 +309,37 @@ class GateRepository(
 
         dao.deleteTransaction(txId)
         return remoteDeletedOrNotNeeded
+    }
+
+    /**
+     * Marks one or more transactions as sent/unsent to WhatsApp locally and syncs the flag
+     * to PocketBase so status stays consistent across devices and real-time refreshes.
+     */
+    suspend fun setTransactionsWaShared(txIds: List<Long>, shared: Boolean) {
+        if (txIds.isEmpty()) return
+        dao.updateTransactionsWaShared(txIds, shared)
+
+        val session = sessionPreferences.getCurrent()
+        var needsRetrySync = false
+        for (txId in txIds) {
+            val tx = dao.getTransactionWithContainers(txId)?.transaction ?: continue
+            val remoteId = tx.remoteRecordId
+            if (!remoteId.isNullOrBlank() && session.isAuthenticated && session.normalizedServerUrl.isNotBlank()) {
+                val res = syncApiService.updateTransactionWaShared(
+                    serverUrl = session.normalizedServerUrl,
+                    authToken = session.authToken,
+                    remoteRecordId = remoteId,
+                    isShared = shared
+                )
+                if (res.isFailure) {
+                    dao.updateTransactionWaSharedWithSync(txId, shared, SyncStatus.PENDING)
+                    needsRetrySync = true
+                }
+            }
+        }
+        if (needsRetrySync) {
+            triggerSyncNow()
+        }
     }
 
     suspend fun login(serverUrl: String, email: String, password: String): Result<LoginResult> {

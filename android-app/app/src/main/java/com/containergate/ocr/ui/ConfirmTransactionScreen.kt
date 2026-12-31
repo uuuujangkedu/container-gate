@@ -329,6 +329,7 @@ fun ConfirmTransactionScreen(
                 direction = direction,
                 displayTimeMillis = displayTimeMillis,
                 explicitShiftDate = transactionDate,
+                isSharedToWa = shareToWa || (existing?.transaction?.isSharedToWa == true),
                 truckPhotoPath = truckPhotoPath,
                 containers = validatedDrafts
             )
