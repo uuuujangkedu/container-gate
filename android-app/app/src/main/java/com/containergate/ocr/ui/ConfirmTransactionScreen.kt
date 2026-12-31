@@ -317,12 +317,12 @@ fun ConfirmTransactionScreen(
                 truckPhotoPath = truckPhotoPath,
                 containers = validatedDrafts
             )
-            isSaving = false
             if (shareToWa) {
                 whatsAppShareHelper.shareTransaction(saved)
             } else {
                 Toast.makeText(context, "Transaksi tersimpan & masuk antrean sinkronisasi.", Toast.LENGTH_SHORT).show()
             }
+            isSaving = false
             onSaved()
         }
     }

@@ -8,121 +8,174 @@ import android.net.Uri
 import android.widget.Toast
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.remote.SyncApiService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 class WhatsAppShareHelper(
     private val context: Context,
     private val photoStorage: PrivatePhotoStorage
 ) {
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
-    fun buildCaption(txWithContainers: TransactionWithContainers): String {
-        val tx = txWithContainers.transaction
-        val time = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
-        val sb = StringBuilder()
-        sb.appendLine("*LAPORAN GERBANG ${tx.direction}*")
-        sb.appendLine("Jam: $time (${tx.shiftDate} / ${tx.shiftType})")
-        sb.appendLine("Nopol: *${tx.licensePlate}*")
+    fun buildCaption(txWithContainers: TransactionWithContainers): String =
+        formatCaption(txWithContainers)
 
-        txWithContainers.sortedContainers.forEachIndexed { idx, item ->
-            val isoPart = item.isoCode?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-            val checkMark = if (item.isIsoValid) "Valid" else "Cek Manual"
-            sb.appendLine(
-                "Kontainer ${idx + 1}: *${item.containerNumber}* ($checkMark) | ${item.sizeFeet} ${item.containerType}$isoPart | ${item.loadStatus}"
-            )
-        }
-        sb.append("Petugas: ${tx.officerName}")
-        return sb.toString()
-    }
+    fun buildBatchCaption(transactions: List<TransactionWithContainers>): String =
+        formatBatchCaption(transactions)
 
-    fun buildBatchCaption(transactions: List<TransactionWithContainers>): String {
-        if (transactions.size == 1) return buildCaption(transactions.first())
-        val ordered = transactions.sortedBy { it.transaction.displayTimeMillis }
-        val firstTx = ordered.first().transaction
-        val sb = StringBuilder()
-        sb.appendLine("*LAPORAN GERBANG (${ordered.size} TRUK)*")
-        sb.appendLine("Shift: ${firstTx.shiftDate} / ${firstTx.shiftType}")
-        sb.appendLine()
-
-        ordered.forEachIndexed { txIdx, txWithContainers ->
-            val tx = txWithContainers.transaction
-            val time = SyncApiService.formatDisplayTime(tx.displayTimeMillis)
-            sb.appendLine("${txIdx + 1}. [$time] *${tx.direction}* | *${tx.licensePlate}*")
-            txWithContainers.sortedContainers.forEach { item ->
-                val isoPart = item.isoCode?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-                val checkMark = if (item.isIsoValid) "Valid" else "Cek Manual"
-                sb.appendLine(
-                    "   - *${item.containerNumber}* ($checkMark) | ${item.sizeFeet} ${item.containerType}$isoPart | ${item.loadStatus}"
-                )
-            }
-        }
-
-        val officers = ordered.map { it.transaction.officerName }.distinct().joinToString(", ")
-        sb.appendLine()
-        sb.append("Petugas: $officers")
-        return sb.toString()
-    }
-
-    fun shareTransaction(txWithContainers: TransactionWithContainers) {
+    suspend fun shareTransaction(txWithContainers: TransactionWithContainers) {
         shareBatchTransactions(listOf(txWithContainers))
     }
 
-    fun shareBatchTransactions(transactions: List<TransactionWithContainers>) {
+    suspend fun shareBatchTransactions(transactions: List<TransactionWithContainers>) {
         if (transactions.isEmpty()) return
         val ordered = transactions.sortedBy { it.transaction.displayTimeMillis }
         val caption = buildBatchCaption(ordered)
-        copyToClipboard(caption)
 
-        val allUris = ArrayList<Uri>()
-        for (txWithContainers in ordered) {
-            val truckFile = File(txWithContainers.transaction.truckPhotoPath)
-            if (truckFile.exists()) {
-                allUris.add(photoStorage.getUriForFile(truckFile))
+        val allUris = withContext(Dispatchers.IO) {
+            resolvePhotoUris(ordered)
+        }
+
+        withContext(Dispatchers.Main) {
+            copyToClipboard(caption)
+
+            val truncatedPhotos = allUris.size > MAX_WHATSAPP_PHOTOS
+            val urisToSend = if (truncatedPhotos) {
+                ArrayList(allUris.take(MAX_WHATSAPP_PHOTOS))
+            } else {
+                ArrayList(allUris)
             }
-            for (item in txWithContainers.sortedContainers) {
-                val containerFile = File(item.containerPhotoPath)
-                if (containerFile.exists()) {
-                    allUris.add(photoStorage.getUriForFile(containerFile))
+
+            val intent = when {
+                urisToSend.isEmpty() -> {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, caption)
+                    }
+                }
+                urisToSend.size == 1 -> {
+                    val singleUri = urisToSend.first()
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "image/jpeg"
+                        putExtra(Intent.EXTRA_STREAM, singleUri)
+                        putExtra(Intent.EXTRA_TEXT, caption)
+                        clipData = ClipData.newRawUri("Foto Gerbang", singleUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                else -> {
+                    val clip = ClipData.newRawUri("Foto Gerbang", urisToSend.first())
+                    for (i in 1 until urisToSend.size) {
+                        clip.addItem(ClipData.Item(urisToSend[i]))
+                    }
+                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/jpeg"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, urisToSend)
+                        putExtra(Intent.EXTRA_TEXT, caption)
+                        clipData = clip
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
                 }
             }
-        }
 
-        val truncatedPhotos = allUris.size > MAX_WHATSAPP_PHOTOS
-        val urisToSend = if (truncatedPhotos) {
-            ArrayList(allUris.take(MAX_WHATSAPP_PHOTOS))
-        } else {
-            allUris
-        }
-
-        val intent = if (urisToSend.isEmpty()) {
-            Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, caption)
+            val toastMsg = when {
+                truncatedPhotos -> "Caption disalin ke clipboard (maks $MAX_WHATSAPP_PHOTOS foto per kirim WA)."
+                urisToSend.isEmpty() -> "Tidak ada foto tersimpan. Teks disalin ke clipboard."
+                else -> "Foto (${urisToSend.size}) & teks siap dikirim ke WhatsApp."
             }
-        } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = "image/jpeg"
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, urisToSend)
-                putExtra(Intent.EXTRA_TEXT, caption)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+
+            val launchIntent = resolveWhatsAppTargetIntent(intent)
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+        }
+    }
+
+    private fun resolveWhatsAppTargetIntent(baseIntent: Intent): Intent {
+        val packages = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in packages) {
+            val candidate = Intent(baseIntent).apply { setPackage(pkg) }
+            if (context.packageManager.resolveActivity(candidate, 0) != null) {
+                return candidate
+            }
+        }
+        return Intent.createChooser(baseIntent, "Kirim laporan gerbang via")
+    }
+
+    private fun resolvePhotoUris(ordered: List<TransactionWithContainers>): List<Uri> {
+        val uris = mutableListOf<Uri>()
+        val seenKeys = mutableSetOf<String>()
+
+        fun addPhotoPath(rawPath: String) {
+            val path = rawPath.trim()
+            if (path.isBlank() || !seenKeys.add(path)) return
+
+            if (!SyncApiService.isRemotePhotoUrl(path)) {
+                val localFile = File(path)
+                if (localFile.exists() && localFile.length() > 0L) {
+                    uris.add(photoStorage.getUriForFile(localFile))
+                }
+                return
+            }
+
+            val cached = downloadRemotePhotoToCache(path)
+            if (cached != null && cached.exists() && cached.length() > 0L) {
+                uris.add(photoStorage.getUriForFile(cached))
             }
         }
 
-        val toastMsg = if (truncatedPhotos) {
-            "Caption ${ordered.size} truk disalin ke clipboard (maks $MAX_WHATSAPP_PHOTOS foto per kirim WA)."
-        } else {
-            "Caption ${ordered.size} truk disalin ke clipboard. Tempel di grup WhatsApp jika diperlukan."
+        for (txWithContainers in ordered) {
+            addPhotoPath(txWithContainers.transaction.truckPhotoPath)
+            for (item in txWithContainers.sortedContainers) {
+                addPhotoPath(item.containerPhotoPath)
+            }
         }
-        Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
+        return uris
+    }
 
-        val waIntent = Intent(intent).apply { setPackage("com.whatsapp") }
-        val resolvedWa = context.packageManager.resolveActivity(waIntent, 0)
-        val launchIntent = if (resolvedWa != null) {
-            waIntent
-        } else {
-            Intent.createChooser(intent, "Kirim laporan gerbang via")
+    private fun downloadRemotePhotoToCache(url: String): File? {
+        val cacheDir = File(context.cacheDir, "wa_share_cache").apply {
+            if (!exists()) mkdirs()
         }
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launchIntent)
+        val hash = abs(url.hashCode().toLong())
+        val outFile = File(cacheDir, "wa_${hash}.jpg")
+        if (outFile.exists() && outFile.length() > 0L) {
+            return outFile
+        }
+        return try {
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body ?: return null
+                val tmpFile = File(cacheDir, "wa_${hash}.tmp")
+                body.byteStream().use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                if (tmpFile.exists() && tmpFile.length() > 0L) {
+                    if (outFile.exists()) outFile.delete()
+                    tmpFile.renameTo(outFile)
+                    outFile
+                } else {
+                    tmpFile.delete()
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun copyToClipboard(text: String) {
@@ -132,5 +185,30 @@ class WhatsAppShareHelper(
 
     companion object {
         private const val MAX_WHATSAPP_PHOTOS = 30
+
+        fun formatCaption(txWithContainers: TransactionWithContainers): String {
+            val tx = txWithContainers.transaction
+            val lines = mutableListOf<String>()
+            lines.add(tx.direction.trim().uppercase())
+            lines.add(tx.licensePlate.trim().uppercase())
+            txWithContainers.sortedContainers.forEach { item ->
+                val containerLine = listOf(
+                    item.containerNumber.trim().uppercase(),
+                    item.loadStatus.trim().uppercase(),
+                    item.sizeFeet.trim()
+                ).filter { it.isNotBlank() }.joinToString(" ")
+                if (containerLine.isNotBlank()) {
+                    lines.add(containerLine)
+                }
+            }
+            return lines.joinToString("\n")
+        }
+
+        fun formatBatchCaption(transactions: List<TransactionWithContainers>): String {
+            if (transactions.size == 1) return formatCaption(transactions.first())
+            return transactions
+                .sortedBy { it.transaction.displayTimeMillis }
+                .joinToString("\n\n") { formatCaption(it) }
+        }
     }
 }

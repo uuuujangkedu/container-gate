@@ -67,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -246,6 +247,35 @@ fun DashboardScreen(
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedTxIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var isPreparingWaShare by remember { mutableStateOf(false) }
+    var waBatchChoiceItems by remember { mutableStateOf<List<TransactionWithContainers>>(emptyList()) }
+    var waSeparateQueue by remember { mutableStateOf<List<TransactionWithContainers>>(emptyList()) }
+    var waQueueIndex by remember { mutableIntStateOf(0) }
+
+    fun launchSingleWaShare(item: TransactionWithContainers, onAfterLaunch: () -> Unit = {}) {
+        if (isPreparingWaShare) return
+        isPreparingWaShare = true
+        scope.launch {
+            try {
+                whatsAppShareHelper.shareTransaction(item)
+            } finally {
+                isPreparingWaShare = false
+                onAfterLaunch()
+            }
+        }
+    }
+
+    fun launchCombinedWaShare(items: List<TransactionWithContainers>) {
+        if (isPreparingWaShare || items.isEmpty()) return
+        isPreparingWaShare = true
+        scope.launch {
+            try {
+                whatsAppShareHelper.shareBatchTransactions(items)
+            } finally {
+                isPreparingWaShare = false
+            }
+        }
+    }
 
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
@@ -465,11 +495,17 @@ fun DashboardScreen(
             if (isSelectionMode) {
                 ExtendedFloatingActionButton(
                     onClick = {
-                        val selectedItems = transactions.filter { it.transaction.id in selectedTxIds }
+                        val selectedItems = transactions
+                            .filter { it.transaction.id in selectedTxIds }
+                            .sortedBy { it.transaction.displayTimeMillis }
                         if (selectedItems.isEmpty()) {
                             Toast.makeText(context, "Pilih minimal 1 transaksi terlebih dahulu.", Toast.LENGTH_SHORT).show()
+                        } else if (selectedItems.size == 1) {
+                            isSelectionMode = false
+                            selectedTxIds = emptySet()
+                            launchSingleWaShare(selectedItems.first())
                         } else {
-                            whatsAppShareHelper.shareBatchTransactions(selectedItems)
+                            waBatchChoiceItems = selectedItems
                             isSelectionMode = false
                             selectedTxIds = emptySet()
                         }
@@ -484,7 +520,7 @@ fun DashboardScreen(
                     },
                     text = {
                         Text(
-                            text = "Kirim WA (${selectedTxIds.size})",
+                            text = if (isPreparingWaShare) "Menyiapkan..." else "Kirim WA (${selectedTxIds.size})",
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -761,13 +797,190 @@ fun DashboardScreen(
                             }
                         },
                         onPhotoClick = { req -> zoomPhoto = req },
-                        onWhatsAppClick = { whatsAppShareHelper.shareTransaction(item) },
+                        onWhatsAppClick = { launchSingleWaShare(item) },
                         onEditClick = { onEditTransaction(txId) },
                         onDeleteClick = { pendingDeleteTx = item }
                     )
                 }
             }
         }
+    }
+
+    if (waBatchChoiceItems.isNotEmpty()) {
+        val chosen = waBatchChoiceItems
+        AlertDialog(
+            onDismissRequest = { waBatchChoiceItems = emptyList() },
+            title = { Text("Kirim ${chosen.size} Transaksi ke WA", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "WhatsApp membatasi 1 pengiriman menjadi 1 bubble chat. Pilih cara kirim:",
+                        fontSize = 13.sp,
+                        color = GateColors.InkSecondary
+                    )
+                    Button(
+                        onClick = {
+                            waBatchChoiceItems = emptyList()
+                            waSeparateQueue = chosen
+                            waQueueIndex = 0
+                            launchSingleWaShare(chosen.first()) {
+                                waQueueIndex = 1
+                            }
+                        },
+                        enabled = !isPreparingWaShare,
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Kirim Terpisah (${chosen.size} Bubble Chat)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Antrean 1 per 1. Tiap truk dan fotonya jadi bubble terpisah.",
+                                fontSize = 11.sp,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            waBatchChoiceItems = emptyList()
+                            launchCombinedWaShare(chosen)
+                        },
+                        enabled = !isPreparingWaShare,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Gabung 1 Pesan (${chosen.size} truk)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { waBatchChoiceItems = emptyList() }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
+    if (waSeparateQueue.isNotEmpty() && waQueueIndex in waSeparateQueue.indices && waQueueIndex > 0) {
+        val currentItem = waSeparateQueue[waQueueIndex]
+        val stepNumber = waQueueIndex + 1
+        val totalCount = waSeparateQueue.size
+        val photoCount = listOf(currentItem.transaction.truckPhotoPath)
+            .plus(currentItem.sortedContainers.map { it.containerPhotoPath })
+            .count { hasDisplayablePhoto(it) }
+        val captionPreview = whatsAppShareHelper.buildCaption(currentItem)
+
+        AlertDialog(
+            onDismissRequest = {
+                if (!isPreparingWaShare) {
+                    waSeparateQueue = emptyList()
+                    waQueueIndex = 0
+                }
+            },
+            title = {
+                Text(
+                    text = "Antrean WA Terpisah ($stepNumber/$totalCount)",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Transaksi sebelumnya sudah dibuka di WhatsApp. Ketuk tombol di bawah untuk mengirim bubble berikutnya:",
+                        fontSize = 12.sp,
+                        color = GateColors.InkSecondary
+                    )
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.PaperBg),
+                        border = BorderStroke(1.dp, GateColors.BorderSlate),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = captionPreview,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = GateColors.InkPrimary
+                            )
+                            Text(
+                                text = if (photoCount > 0) "$photoCount foto ikut terlampir" else "Tanpa foto",
+                                fontSize = 11.sp,
+                                color = GateColors.InkSecondary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val isLast = waQueueIndex >= totalCount - 1
+                        launchSingleWaShare(currentItem) {
+                            if (isLast) {
+                                waSeparateQueue = emptyList()
+                                waQueueIndex = 0
+                                Toast.makeText(
+                                    context,
+                                    "Semua $totalCount transaksi selesai dikirim ke WhatsApp.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                waQueueIndex += 1
+                            }
+                        }
+                    },
+                    enabled = !isPreparingWaShare,
+                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText)
+                ) {
+                    Text(
+                        text = if (isPreparingWaShare) "Menyiapkan..." else "Kirim WA ($stepNumber/$totalCount)",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (waQueueIndex < totalCount - 1) {
+                        TextButton(
+                            onClick = { waQueueIndex += 1 },
+                            enabled = !isPreparingWaShare
+                        ) {
+                            Text("Lewati")
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            waSeparateQueue = emptyList()
+                            waQueueIndex = 0
+                        },
+                        enabled = !isPreparingWaShare
+                    ) {
+                        Text("Selesai")
+                    }
+                }
+            }
+        )
     }
 
     if (showJadwalDialog) {
