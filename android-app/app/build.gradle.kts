@@ -13,8 +13,8 @@ android {
         applicationId = "com.containergate.ocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "2.14.2"
+        versionCode = 42
+        versionName = "2.15.0"
 
         ndk {
             // Keep ARM ABIs for real Android devices and drop x86/x86_64 emulator binaries to shrink APK

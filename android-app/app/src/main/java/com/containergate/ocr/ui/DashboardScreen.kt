@@ -186,6 +186,7 @@ fun DashboardScreen(
     val scanDecision = remember(session, jadwalInfo, clockTickMillis) {
         ShiftScanGuard.evaluate(session, jadwalInfo, clockTickMillis)
     }
+    val isReadOnlyMode = isGuest || !scanDecision.canScan
 
     fun handleScanRequest(direction: String) {
         val now = System.currentTimeMillis()
@@ -198,19 +199,50 @@ fun DashboardScreen(
         }
     }
 
-    fun refreshJadwal(forceRefresh: Boolean = false) {
+    fun refreshJadwal(forceRefresh: Boolean = false, showUserFeedback: Boolean = false) {
         if (!session.isAuthenticated) {
             jadwalInfo = null
+            if (showUserFeedback) {
+                Toast.makeText(context, "Masuk akun terlebih dahulu untuk mengecek jadwal.", Toast.LENGTH_SHORT).show()
+            }
             return
         }
+        if (isRefreshingJadwalLock && showUserFeedback) return
         scope.launch {
             isRefreshingJadwalLock = true
-            repository.fetchJadwalShift(weekOffset = 0, forceRefresh = forceRefresh).onSuccess { data ->
-                jadwalInfo = data
-                clockTickMillis = System.currentTimeMillis()
-                repository.autoAlignShiftFromJadwal(data)
+            try {
+                if (showUserFeedback) {
+                    repository.refreshSessionIfNeeded(force = true)
+                }
+                val res = repository.fetchJadwalShift(weekOffset = 0, forceRefresh = forceRefresh)
+                res.onSuccess { data ->
+                    jadwalInfo = data
+                    val now = System.currentTimeMillis()
+                    clockTickMillis = now
+                    repository.autoAlignShiftFromJadwal(data)
+                    if (showUserFeedback) {
+                        val latestSession = repository.sessionFlow.value
+                        val updated = ShiftScanGuard.evaluate(latestSession, data, now)
+                        val msg = if (updated.canScan) {
+                            "Jadwal diperbarui! Akun Anda sekarang aktif di shift ini."
+                        } else {
+                            val officers = updated.scheduledOfficers.joinToString(", ").ifBlank { "-" }
+                            "Jadwal diperbarui. Shift ${updated.currentShiftType} masih untuk: $officers."
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { err ->
+                    if (showUserFeedback) {
+                        Toast.makeText(
+                            context,
+                            err.message ?: "Gagal memeriksa jadwal dari jadwalbsi.rilah.site.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } finally {
+                isRefreshingJadwalLock = false
             }
-            isRefreshingJadwalLock = false
         }
     }
 
@@ -412,6 +444,13 @@ fun DashboardScreen(
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
         selectedTxIds = emptySet()
+    }
+
+    LaunchedEffect(isReadOnlyMode) {
+        if (isReadOnlyMode && isSelectionMode) {
+            isSelectionMode = false
+            selectedTxIds = emptySet()
+        }
     }
 
     fun toggleTxSelection(txId: Long) {
@@ -631,7 +670,7 @@ fun DashboardScreen(
                             }
                         }
 
-                        if (transactions.isNotEmpty() && !isGuest) {
+                        if (transactions.isNotEmpty() && !isReadOnlyMode) {
                             IconButton(
                                 onClick = {
                                     isSelectionMode = true
@@ -733,7 +772,7 @@ fun DashboardScreen(
                         )
                     }
                 )
-            } else if (!isGuest && !isKeyboardOpen) {
+            } else if (!isReadOnlyMode && !isKeyboardOpen) {
                 val isScanLocked = !scanDecision.canScan
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -1008,8 +1047,9 @@ fun DashboardScreen(
                 item {
                     ShiftScanGuardBanner(
                         decision = scanDecision,
+                        isRefreshing = isRefreshingJadwalLock,
                         onSwitchAccount = onOpenSettings,
-                        onRefreshJadwal = { refreshJadwal(forceRefresh = true) }
+                        onRefreshJadwal = { refreshJadwal(forceRefresh = true, showUserFeedback = true) }
                     )
                 }
             }
@@ -1040,7 +1080,7 @@ fun DashboardScreen(
                 ShiftSummaryCard(
                     activeShift = activeShift,
                     transactions = filteredTransactions,
-                    isGuest = isGuest,
+                    isGuest = isReadOnlyMode,
                     onSwitchShift = { showShiftDialog = true },
                     onExportCsv = {
                         if (activeShift == null || transactions.isEmpty()) {
@@ -1142,7 +1182,7 @@ fun DashboardScreen(
                                 color = GateColors.InkPrimary
                             )
                             Text(
-                                text = if (isGuest) {
+                                text = if (isReadOnlyMode) {
                                     "Belum ada data transaksi pada shift ini. Tekan Lihat Shift untuk melihat tanggal lain."
                                 } else {
                                     "Tekan tombol SCAN IN atau SCAN OUT di bawah untuk memotret truk dan kontainer."
@@ -1159,19 +1199,22 @@ fun DashboardScreen(
                     TransactionCard(
                         txWithContainers = item,
                         isDuplicate = txId in duplicateTxIds,
-                        isGuest = isGuest,
+                        isGuest = isReadOnlyMode,
                         isSelectionMode = isSelectionMode,
                         isSelected = txId in selectedTxIds,
                         onToggleSelect = { toggleTxSelection(txId) },
                         onLongPress = {
-                            if (!isGuest && !isSelectionMode) {
+                            if (!isReadOnlyMode && !isSelectionMode) {
                                 isSelectionMode = true
                                 selectedTxIds = setOf(txId)
                             }
                         },
                         onPhotoClick = { req -> zoomPhoto = req },
-                        onWhatsAppClick = { launchSingleWaShare(item) },
+                        onWhatsAppClick = {
+                            if (!isReadOnlyMode) launchSingleWaShare(item)
+                        },
                         onToggleWaShared = {
+                            if (isReadOnlyMode) return@TransactionCard
                             val nextShared = !item.transaction.isSharedToWa
                             scope.launch {
                                 repository.setTransactionsWaShared(listOf(txId), nextShared)
@@ -1186,8 +1229,12 @@ fun DashboardScreen(
                                 ).show()
                             }
                         },
-                        onEditClick = { onEditTransaction(txId) },
-                        onDeleteClick = { pendingDeleteTx = item }
+                        onEditClick = {
+                            if (!isReadOnlyMode) onEditTransaction(txId)
+                        },
+                        onDeleteClick = {
+                            if (!isReadOnlyMode) pendingDeleteTx = item
+                        }
                     )
                 }
             }
@@ -1195,7 +1242,7 @@ fun DashboardScreen(
 
         // Floating Scroll-to-Top button (appears once scrolled past top cards)
         if (showScrollToTop && pendingUndoDeleteTx == null) {
-            val scrollBtnBottom = if (!isGuest && !isKeyboardOpen) 104.dp else 20.dp
+            val scrollBtnBottom = if (!isReadOnlyMode && !isKeyboardOpen) 104.dp else 20.dp
             Surface(
                 onClick = { scope.launch { listState.animateScrollToItem(0) } },
                 shape = CircleShape,
@@ -1639,6 +1686,7 @@ private fun CircularScanButton(
 @Composable
 private fun ShiftScanGuardBanner(
     decision: ShiftScanDecision,
+    isRefreshing: Boolean,
     onSwitchAccount: () -> Unit,
     onRefreshJadwal: () -> Unit
 ) {
@@ -1701,11 +1749,16 @@ private fun ShiftScanGuardBanner(
                     }
                     OutlinedButton(
                         onClick = onRefreshJadwal,
+                        enabled = !isRefreshing,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Cek Jadwal Lagi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (isRefreshing) "Memeriksa..." else "Cek Jadwal Lagi",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

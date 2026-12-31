@@ -214,8 +214,8 @@ object ShiftScanGuard {
             currentShiftType = currentShiftType,
             scheduledOfficers = scheduledOfficers,
             userEntryToday = userEntryForActiveDate,
-            title = "Scan Dikunci (Bukan Shift Anda)",
-            message = "Shift $shiftWindowText saat ini terjadwal untuk ${scheduledOfficers.joinToString(", ")}. Silakan masuk dengan akun petugas yang sedang bertugas."
+            title = "Mode Lihat Saja (Bukan Shift Anda)",
+            message = "Shift $shiftWindowText saat ini terjadwal untuk ${scheduledOfficers.joinToString(", ")}. Seperti akun Tamu, Anda hanya dapat melihat data sampai shift Anda aktif."
         )
     }
 }

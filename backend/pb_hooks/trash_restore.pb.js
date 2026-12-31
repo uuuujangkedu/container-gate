@@ -13,6 +13,84 @@ routerAdd(
     if (role === "guest") {
       return e.json(403, { message: "Mode Tamu hanya dapat melihat data." });
     }
+    if (role === "officer") {
+      const supaUrl = String(
+        $os.getenv("JADWALBSI_SUPABASE_URL") || "https://qkkydaweeginfmyjfooj.supabase.co"
+      ).trim().replace(/\/+$/, "");
+      const supaKey = String($os.getenv("JADWALBSI_SUPABASE_KEY") || "").trim();
+      if (supaKey) {
+        try {
+          const nowMs = Date.now();
+          const wib = new Date(nowMs + 7 * 3600 * 1000);
+          const fmt = (ms) => {
+            const d = new Date(ms + 7 * 3600 * 1000);
+            return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
+          };
+          const dateStr = fmt(nowMs);
+          const prevDateStr = fmt(nowMs - 24 * 3600 * 1000);
+          const hourWib = wib.getUTCHours();
+          const minDay = hourWib * 60 + wib.getUTCMinutes();
+          const shiftType = hourWib >= 8 && hourWib < 20 ? "PAGI" : "MALAM";
+          const shiftDate = hourWib < 8 ? prevDateStr : dateStr;
+
+          const cached0 = $app.store().get("jadwalbsi_week_0");
+          let rows = (cached0 && Array.isArray(cached0.rows)) ? cached0.rows.slice() : null;
+          if (!rows) {
+            const res = $http.send({
+              url: supaUrl + "/rest/v1/rpc/jadwal_minggu_publik",
+              method: "POST",
+              headers: { "apikey": supaKey, "Authorization": "Bearer " + supaKey, "Content-Type": "application/json" },
+              body: JSON.stringify({ p_geser: 0 }),
+              timeout: 8,
+            });
+            if (res.statusCode >= 200 && res.statusCode < 300 && Array.isArray(res.json)) {
+              rows = res.json.map((r) => {
+                const s = String(r.status || "").trim().toLowerCase();
+                return { tanggal: String(r.tanggal || "").trim(), nama: String(r.nama || "").trim(), shiftType: s === "pagi" ? "PAGI" : (s === "malam" ? "MALAM" : "OFF") };
+              });
+            }
+          }
+          if (rows && rows.length > 0) {
+            const activeOfficers = [];
+            for (let i = 0; i < rows.length; i++) {
+              if (rows[i].tanggal === shiftDate && rows[i].shiftType === shiftType && rows[i].nama) {
+                if (activeOfficers.indexOf(rows[i].nama) === -1) activeOfficers.push(rows[i].nama);
+              }
+            }
+            if (activeOfficers.length > 0) {
+              const allowedWindows = [{ date: shiftDate, shiftType: shiftType }];
+              if (minDay >= 450 && minDay < 510) {
+                allowedWindows.push({ date: prevDateStr, shiftType: "MALAM" });
+                allowedWindows.push({ date: dateStr, shiftType: "PAGI" });
+              } else if (minDay >= 1170 && minDay < 1230) {
+                allowedWindows.push({ date: dateStr, shiftType: "PAGI" });
+                allowedWindows.push({ date: dateStr, shiftType: "MALAM" });
+              }
+              const authName = String(authRecord.getString("name") || "").trim().toLowerCase();
+              let ok = false;
+              for (let i = 0; i < rows.length && authName; i++) {
+                const n = rows[i].nama.toLowerCase();
+                if (!n || (n !== authName && !n.includes(authName) && !authName.includes(n))) continue;
+                for (let w = 0; w < allowedWindows.length; w++) {
+                  if (rows[i].tanggal === allowedWindows[w].date && rows[i].shiftType === allowedWindows[w].shiftType) {
+                    ok = true;
+                    break;
+                  }
+                }
+                if (ok) break;
+              }
+              if (!ok) {
+                return e.json(403, {
+                  message: "Mode Lihat Saja (Bukan Shift Anda). Shift " + shiftType + " saat ini terjadwal untuk: " + activeOfficers.join(", ") + ".",
+                });
+              }
+            }
+          }
+        } catch (_) {
+          // Fail open if schedule service is unreachable
+        }
+      }
+    }
 
     const txId = String(e.request.pathValue("id") || "").trim();
     let rec;

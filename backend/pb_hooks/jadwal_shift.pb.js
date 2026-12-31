@@ -505,9 +505,114 @@ onRecordCreateRequest((e) => {
 
   if (!allowed) {
     throw new ForbiddenError(
-      "Scan dikunci. Shift " + shiftType + " (" + shiftDate + ") terjadwal untuk: " + activeOfficers.join(", ") + ". Gunakan akun petugas yang bertugas."
+      "Mode Lihat Saja. Shift " + shiftType + " (" + shiftDate + ") terjadwal untuk: " + activeOfficers.join(", ") + ". Gunakan akun petugas yang bertugas."
     );
   }
 
   return e.next();
 }, "gate_transactions");
+
+// Also enforce off-shift read-only for `officer` on updates & deletes (admin & planner stay permitted)
+onRecordUpdateRequest((e) => {
+  if (e.hasSuperuserAuth() || !e.auth) return e.next();
+  const role = String(e.auth.getString("role") || "officer").trim().toLowerCase();
+  if (role !== "officer") return e.next();
+
+  const supaUrl = String(
+    $os.getenv("JADWALBSI_SUPABASE_URL") || "https://qkkydaweeginfmyjfooj.supabase.co"
+  ).trim().replace(/\/+$/, "");
+  const supaKey = String($os.getenv("JADWALBSI_SUPABASE_KEY") || "").trim();
+  if (!supaKey) return e.next();
+
+  function formatWibDate(epochMs) {
+    const d = new Date(epochMs + 7 * 3600 * 1000);
+    return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
+  }
+  function fetchWeekCached(offset) {
+    const cacheKey = "jadwalbsi_week_" + String(offset);
+    const nowMs = Date.now();
+    const cached = $app.store().get(cacheKey);
+    if (cached && cached.fetchedAt && nowMs - cached.fetchedAt < 120 * 1000 && Array.isArray(cached.rows)) {
+      return cached.rows;
+    }
+    const res = $http.send({
+      url: supaUrl + "/rest/v1/rpc/jadwal_minggu_publik",
+      method: "POST",
+      headers: { "apikey": supaKey, "Authorization": "Bearer " + supaKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_geser: offset }),
+      timeout: 8,
+    });
+    if (res.statusCode < 200 || res.statusCode >= 300 || !Array.isArray(res.json)) return null;
+    const rows = res.json.map((r) => {
+      const s = String(r.status || "").trim().toLowerCase();
+      return {
+        tanggal: String(r.tanggal || "").trim(),
+        nama: String(r.nama || "").trim(),
+        shiftType: s === "pagi" ? "PAGI" : (s === "malam" ? "MALAM" : "OFF"),
+      };
+    });
+    $app.store().set(cacheKey, { rows: rows, fetchedAt: nowMs });
+    return rows;
+  }
+
+  const nowMs = Date.now();
+  const wib = new Date(nowMs + 7 * 3600 * 1000);
+  const dateStr = formatWibDate(nowMs);
+  const prevDateStr = formatWibDate(nowMs - 24 * 3600 * 1000);
+  const hourWib = wib.getUTCHours();
+  const minutesOfDay = hourWib * 60 + wib.getUTCMinutes();
+  const shiftType = hourWib >= 8 && hourWib < 20 ? "PAGI" : "MALAM";
+  const shiftDate = hourWib < 8 ? prevDateStr : dateStr;
+
+  let rows = null;
+  try {
+    rows = fetchWeekCached(0);
+    if (rows && !rows.some((r) => r.tanggal === shiftDate)) {
+      const prevRows = fetchWeekCached(-1);
+      if (prevRows) rows = rows.concat(prevRows);
+    }
+  } catch (_) {
+    return e.next();
+  }
+  if (!rows || rows.length === 0) return e.next();
+
+  const activeOfficers = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].tanggal === shiftDate && rows[i].shiftType === shiftType && rows[i].nama) {
+      if (activeOfficers.indexOf(rows[i].nama) === -1) activeOfficers.push(rows[i].nama);
+    }
+  }
+  if (activeOfficers.length === 0) return e.next();
+
+  const allowedWindows = [{ date: shiftDate, shiftType: shiftType }];
+  if (minutesOfDay >= 450 && minutesOfDay < 510) {
+    allowedWindows.push({ date: prevDateStr, shiftType: "MALAM" });
+    allowedWindows.push({ date: dateStr, shiftType: "PAGI" });
+  } else if (minutesOfDay >= 1170 && minutesOfDay < 1230) {
+    allowedWindows.push({ date: dateStr, shiftType: "PAGI" });
+    allowedWindows.push({ date: dateStr, shiftType: "MALAM" });
+  }
+
+  const authName = String(e.auth.getString("name") || "").trim().toLowerCase();
+  let allowed = false;
+  if (authName) {
+    for (let i = 0; i < rows.length; i++) {
+      const n = rows[i].nama.toLowerCase();
+      if (!n) continue;
+      if (n !== authName && !n.includes(authName) && !authName.includes(n)) continue;
+      for (let w = 0; w < allowedWindows.length; w++) {
+        if (rows[i].tanggal === allowedWindows[w].date && rows[i].shiftType === allowedWindows[w].shiftType) {
+          allowed = true;
+          break;
+        }
+      }
+      if (allowed) break;
+    }
+  }
+  if (!allowed) {
+    throw new ForbiddenError(
+      "Mode Lihat Saja (Bukan Shift Anda). Shift " + shiftType + " saat ini terjadwal untuk: " + activeOfficers.join(", ") + "."
+    );
+  }
+  return e.next();
+}, "gate_transactions", "container_items");

@@ -29,6 +29,8 @@
     lastAuthRefreshAt: 0,
     loggedInAt: Date.now(),
     onlyDuplicates: false,
+    offShiftReadOnly: false,
+    offShiftMessage: '',
     jadwal: {
       data: null,
       weekOffset: 0,
@@ -58,6 +60,9 @@
     jadwalBtnText: document.getElementById('jadwalBtnText'),
     cgAdminLink: document.getElementById('cgAdminLink'),
     guestModeBanner: document.getElementById('guestModeBanner'),
+    offShiftBanner: document.getElementById('offShiftBanner'),
+    offShiftBannerText: document.getElementById('offShiftBannerText'),
+    offShiftRecheckBtn: document.getElementById('offShiftRecheckBtn'),
     loginAlertBanner: document.getElementById('loginAlertBanner'),
     loginAlertText: document.getElementById('loginAlertText'),
     loginAlertDismissBtn: document.getElementById('loginAlertDismissBtn'),
@@ -303,6 +308,10 @@
     return getCurrentUserRole() === 'guest';
   }
 
+  function isReadOnlyUser() {
+    return isGuestUser() || (getCurrentUserRole() === 'officer' && state.offShiftReadOnly);
+  }
+
   function isAdminUser() {
     return getCurrentUserRole() === 'admin';
   }
@@ -310,7 +319,9 @@
   function applyRoleUi() {
     const model = pb.authStore.record;
     const role = getCurrentUserRole();
-    const roleLabel = role === 'guest' ? 'tamu (lihat saja)' : (role || 'tim');
+    const roleLabel = role === 'guest'
+      ? 'tamu (lihat saja)'
+      : (role === 'officer' && state.offShiftReadOnly ? 'officer (lihat saja)' : (role || 'tim'));
     el.userNameDisplay.textContent = model?.name || model?.email || 'Planner';
     el.userRoleDisplay.textContent = roleLabel;
     if (el.cgAdminLink) {
@@ -319,8 +330,32 @@
     if (el.guestModeBanner) {
       el.guestModeBanner.classList.toggle('hidden', !isGuestUser());
     }
+    if (el.offShiftBanner) {
+      const showOffShift = !isGuestUser() && getCurrentUserRole() === 'officer' && state.offShiftReadOnly;
+      el.offShiftBanner.classList.toggle('hidden', !showOffShift);
+      if (showOffShift && el.offShiftBannerText) {
+        el.offShiftBannerText.textContent = state.offShiftMessage || 'Mode Lihat Saja karena akun ini tidak sedang bertugas di shift aktif.';
+      }
+    }
     if (el.aksiColHeader) {
-      el.aksiColHeader.classList.toggle('hidden', isGuestUser());
+      el.aksiColHeader.classList.toggle('hidden', isReadOnlyUser());
+    }
+  }
+
+  function applyJadwalReadOnlyState(data) {
+    if (!data || !data.scanPermission) return;
+    const perm = data.scanPermission;
+    const prev = state.offShiftReadOnly;
+    if (getCurrentUserRole() === 'officer' && perm.canScan === false) {
+      state.offShiftReadOnly = true;
+      state.offShiftMessage = perm.message || 'Mode Lihat Saja (Bukan Shift Anda).';
+    } else {
+      state.offShiftReadOnly = false;
+      state.offShiftMessage = '';
+    }
+    applyRoleUi();
+    if (prev !== state.offShiftReadOnly) {
+      renderBoard();
     }
   }
 
@@ -792,7 +827,7 @@
               }
             </td>
             ${
-              isGuestUser()
+              isReadOnlyUser()
                 ? ''
                 : `<td class="py-3.5 pl-2 pr-4 align-top text-right whitespace-nowrap">
                     <div class="inline-flex items-center gap-1.5">
@@ -879,7 +914,7 @@
                   }
                 </div>
                 ${
-                  isGuestUser()
+                  isReadOnlyUser()
                     ? ''
                     : `<button
                         type="button"
@@ -1071,7 +1106,7 @@
   }
 
   function openDeleteModal(txId) {
-    if (isGuestUser()) return;
+    if (isReadOnlyUser()) return;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) return;
     const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
@@ -1242,7 +1277,7 @@
   }
 
   function openEditTxModal(txId) {
-    if (isGuestUser()) return;
+    if (isReadOnlyUser()) return;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx || !el.editTxModal) return;
 
@@ -1948,6 +1983,7 @@
         if (data) {
           state.jadwal.data = data;
           updateJadwalHeaderButton(data);
+          applyJadwalReadOnlyState(data);
         }
       })
       .catch(() => {});
@@ -2099,6 +2135,31 @@
   if (el.loginAlertDismissBtn && el.loginAlertBanner) {
     el.loginAlertDismissBtn.addEventListener('click', () => {
       el.loginAlertBanner.classList.add('hidden');
+    });
+  }
+  if (el.offShiftRecheckBtn) {
+    el.offShiftRecheckBtn.addEventListener('click', async () => {
+      el.offShiftRecheckBtn.disabled = true;
+      el.offShiftRecheckBtn.textContent = 'Memeriksa...';
+      try {
+        await refreshAuthSession(true);
+        const data = await fetchJadwalShift(0, true);
+        if (data) {
+          state.jadwal.data = data;
+          updateJadwalHeaderButton(data);
+          applyJadwalReadOnlyState(data);
+          if (!state.offShiftReadOnly) {
+            showToast('Jadwal diperbarui! Akun Anda sekarang aktif di shift ini.');
+          } else {
+            showToast(state.offShiftMessage || 'Jadwal diperbarui. Akun masih di luar shift aktif.');
+          }
+        }
+      } catch (err) {
+        showToast(err?.message || 'Gagal memeriksa jadwal.');
+      } finally {
+        el.offShiftRecheckBtn.disabled = false;
+        el.offShiftRecheckBtn.textContent = 'Cek Jadwal Lagi';
+      }
     });
   }
   if (el.undoDeleteBtn) {
