@@ -28,7 +28,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -84,10 +86,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -298,7 +304,19 @@ fun DashboardScreen(
     val transactions by transactionsFlow.collectAsState(initial = emptyList())
 
     var searchQuery by remember { mutableStateOf("") }
+    var isNavbarSearchActive by remember { mutableStateOf(false) }
+    val navbarSearchFocusRequester = remember { FocusRequester() }
     var selectedFilter by remember { mutableStateOf(DashboardFilter.ALL) }
+
+    LaunchedEffect(isNavbarSearchActive) {
+        if (isNavbarSearchActive) {
+            runCatching { navbarSearchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = isNavbarSearchActive) {
+        isNavbarSearchActive = false
+    }
     var showShiftDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var zoomPhoto by remember { mutableStateOf<ZoomPhotoRequest?>(null) }
@@ -479,6 +497,64 @@ fun DashboardScreen(
                         titleContentColor = Color.White
                     )
                 )
+            } else if (isNavbarSearchActive) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { isNavbarSearchActive = false }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Tutup pencarian",
+                                tint = Color.White
+                            )
+                        }
+                    },
+                    title = {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Cari Nopol atau No. Kontainer...",
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                cursorBrush = SolidColor(Color(0xFFFDBA74)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(navbarSearchFocusRequester)
+                            )
+                        }
+                    },
+                    actions = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hapus semua pencarian",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = GateColors.HarborNavy,
+                        titleContentColor = Color.White
+                    )
+                )
             } else {
                 TopAppBar(
                     title = {
@@ -530,6 +606,14 @@ fun DashboardScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { isNavbarSearchActive = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Cari Nopol atau No. Kontainer",
+                                tint = if (searchQuery.isNotBlank()) Color(0xFFFDBA74) else Color.White
+                            )
+                        }
+
                         if (session.isAuthenticated) {
                             IconButton(onClick = { showJadwalDialog = true }) {
                                 Icon(
@@ -540,7 +624,7 @@ fun DashboardScreen(
                             }
                         }
 
-                        if (transactions.isNotEmpty()) {
+                        if (transactions.isNotEmpty() && !isGuest) {
                             IconButton(
                                 onClick = {
                                     isSelectionMode = true
@@ -962,26 +1046,38 @@ fun DashboardScreen(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Cari Nopol atau No. Kontainer...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Hapus semua pencarian",
-                                        tint = GateColors.InkSecondary
-                                    )
-                                }
+                    if (searchQuery.isNotBlank() && !isNavbarSearchActive) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(GateColors.CobaltBg, RoundedCornerShape(8.dp))
+                                .clickable { isNavbarSearchActive = true }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Pencarian aktif: \"$searchQuery\"",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GateColors.CobaltText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hapus semua pencarian",
+                                    tint = GateColors.CobaltText,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    )
+                        }
+                    }
 
                     val unsharedWaCount = transactions.count { !it.transaction.isSharedToWa }
                     val visibleFilters = remember(duplicateTxIds.size) {
