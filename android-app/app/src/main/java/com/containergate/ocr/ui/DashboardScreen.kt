@@ -657,10 +657,13 @@ fun DashboardScreen(
             }
         }
     ) { padding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 116.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -795,53 +798,6 @@ fun DashboardScreen(
                             Spacer(Modifier.width(8.dp))
                             TextButton(onClick = { repository.dismissLoginAlert() }) {
                                 Text("Tutup", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val undoTx = pendingUndoDeleteTx
-            if (undoTx != null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = GateColors.HarborNavy),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Transaksi ${undoTx.transaction.licensePlate} dihapus",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Ketuk Urungkan dalam 6 detik untuk membatalkan.",
-                                    fontSize = 11.sp,
-                                    color = Color.White.copy(alpha = 0.8f)
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Button(
-                                onClick = { undoPendingDelete() },
-                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Undo,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Urungkan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1107,6 +1063,60 @@ fun DashboardScreen(
                     )
                 }
             }
+        }
+
+        // Floating Bottom Pop-up Undo Bar (always visible regardless of scroll position)
+        val undoTx = pendingUndoDeleteTx
+        if (undoTx != null) {
+            val bottomOffset = if (!isGuest && !isKeyboardOpen) 100.dp else 16.dp
+            Surface(
+                color = GateColors.HarborNavy,
+                shape = RoundedCornerShape(14.dp),
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = bottomOffset)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Transaksi ${undoTx.transaction.licensePlate} dihapus",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Ketuk Urungkan dalam 6 detik untuk membatalkan.",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = { undoPendingDelete() },
+                        colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Urungkan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
         }
     }
 
