@@ -1,4 +1,4 @@
-const CACHE_NAME = 'containergate-planner-v4';
+const CACHE_NAME = 'containergate-planner-v5';
 const APP_SHELL = [
   '/',
   '/index.html',

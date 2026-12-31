@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0F2942" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="CG Admin" />
+  <title>ContainerGate Admin - Kelola Akun &amp; Rekap</title>
+  <link rel="manifest" href="./manifest-admin.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            harbor: { 900: '#0F2942', 800: '#163859', 50: '#EEF3F8' },
+            cargo: { 600: '#C2410C', 700: '#9A3412' },
+            paper: '#F4F5F7'
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    button, a[href], select { cursor: pointer; }
+    button:disabled { cursor: not-allowed; }
+  </style>
+</head>
+<body class="bg-paper text-slate-900 min-h-screen flex flex-col">
+
+  <!-- LOGIN VIEW -->
+  <main id="loginView" class="flex-1 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="bg-harbor-900 text-white px-6 py-5 border-b-4 border-cargo-600">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center font-mono font-bold text-sm" aria-hidden="true">ADM</div>
+          <div>
+            <h1 class="text-lg font-bold leading-tight">ContainerGate Admin</h1>
+            <p class="text-xs text-slate-300">Kelola Akun Petugas &amp; Planner</p>
+          </div>
+        </div>
+      </div>
+
+      <form id="loginForm" class="p-6 space-y-4" novalidate>
+        <div id="loginError" role="alert" class="hidden rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"></div>
+
+        <div>
+          <label for="loginEmail" class="block text-sm font-semibold text-slate-800 mb-1.5">Email Admin</label>
+          <input
+            id="loginEmail"
+            type="email"
+            required
+            autocomplete="username"
+            placeholder="rizki@gate.rilah.site"
+            class="w-full min-h-[44px] rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-harbor-900 focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label for="loginPassword" class="block text-sm font-semibold text-slate-800 mb-1.5">Kata Sandi</label>
+          <div class="relative">
+            <input
+              id="loginPassword"
+              type="password"
+              required
+              autocomplete="current-password"
+              placeholder="Masukkan kata sandi"
+              class="w-full min-h-[44px] rounded-lg border border-slate-300 pl-3.5 pr-16 py-2 text-sm text-slate-900 focus:border-harbor-900 focus:outline-none"
+            />
+            <button
+              type="button"
+              data-toggle-pass="loginPassword"
+              aria-label="Tampilkan kata sandi"
+              class="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] px-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >Lihat</button>
+          </div>
+        </div>
+
+        <button
+          id="loginSubmitBtn"
+          type="submit"
+          class="w-full min-h-[46px] rounded-lg bg-cargo-600 hover:bg-cargo-700 text-white font-bold text-sm transition-colors disabled:opacity-60"
+        >
+          Masuk Panel Admin
+        </button>
+
+        <button
+          id="installAdminLoginBtn"
+          type="button"
+          class="hidden w-full min-h-[44px] rounded-lg border border-harbor-900 text-harbor-900 hover:bg-harbor-50 font-semibold text-sm px-4 py-2 transition-colors"
+        >
+          Install Aplikasi CG Admin (PWA)
+        </button>
+
+        <p class="text-xs text-slate-500 text-center">
+          Khusus akun dengan peran <span class="font-semibold text-slate-700">ADMIN</span>. Setiap perubahan akun memerlukan verifikasi kata sandi.
+        </p>
+      </form>
+    </div>
+  </main>
+
+  <!-- ADMIN WORKSPACE VIEW -->
+  <div id="adminView" class="hidden flex-1 flex flex-col">
+    <header class="bg-harbor-900 text-white border-b-4 border-cargo-600 sticky top-0 z-30">
+      <div class="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center font-mono font-bold text-xs shrink-0" aria-hidden="true">ADM</div>
+          <div class="min-w-0">
+            <h1 class="text-base font-bold leading-tight truncate">ContainerGate Admin</h1>
+            <p id="adminIdentityText" class="text-xs text-slate-300 truncate">Kelola Akun</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="installAdminBtn"
+            type="button"
+            class="hidden min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white"
+          >
+            Install App
+          </button>
+          <a
+            href="./"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white inline-flex items-center"
+          >
+            Papan Planner
+          </a>
+          <button
+            id="logoutBtn"
+            type="button"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg border border-white/25 hover:bg-white/10 text-xs font-semibold text-slate-100"
+          >
+            Keluar
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-5 space-y-4">
+      <!-- Tab Navigation -->
+      <nav aria-label="Menu Admin" class="bg-white rounded-xl border border-slate-200 p-1.5 grid grid-cols-2 gap-1.5">
+        <button
+          id="tabAccountsBtn"
+          type="button"
+          class="min-h-[42px] rounded-lg bg-harbor-900 text-white text-xs sm:text-sm font-bold transition-colors"
+        >
+          Kelola Akun
+        </button>
+        <button
+          id="tabRecapBtn"
+          type="button"
+          class="min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors"
+        >
+          Rekap Shift &amp; Bulanan
+        </button>
+      </nav>
+
+      <!-- TAB 1: KELOLA AKUN -->
+      <div id="accountsPanel" class="space-y-4">
+        <!-- Summary + Action Bar -->
+        <section class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-4">
+            <div>
+              <div class="text-[11px] font-semibold text-slate-500 uppercase">Total Akun</div>
+              <div id="statTotal" class="text-xl font-bold font-mono text-slate-900">0</div>
+            </div>
+            <div class="h-8 w-px bg-slate-200" aria-hidden="true"></div>
+            <div>
+              <div class="text-[11px] font-semibold text-slate-500 uppercase">Admin</div>
+              <div id="statAdmin" class="text-lg font-bold font-mono text-harbor-900">0</div>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold text-slate-500 uppercase">Officer</div>
+              <div id="statOfficer" class="text-lg font-bold font-mono text-emerald-700">0</div>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold text-slate-500 uppercase">Planner</div>
+              <div id="statPlanner" class="text-lg font-bold font-mono text-blue-700">0</div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button
+              id="refreshBtn"
+              type="button"
+              class="min-h-[44px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700"
+            >
+              Muat Ulang
+            </button>
+            <button
+              id="openCreateBtn"
+              type="button"
+              class="min-h-[44px] px-4 py-2 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-bold text-white"
+            >
+              + Tambah Akun
+            </button>
+          </div>
+        </section>
+
+        <!-- States & Users List -->
+        <section class="space-y-3" aria-label="Daftar Akun">
+          <div id="loadingState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+            Memuat daftar akun...
+          </div>
+
+          <div id="errorState" role="alert" class="hidden bg-white rounded-xl border border-red-200 p-6 text-center space-y-3">
+            <p id="errorStateMsg" class="text-sm text-red-700 font-medium"></p>
+            <button id="retryBtn" type="button" class="min-h-[40px] px-4 py-2 rounded-lg bg-harbor-900 text-white text-xs font-semibold">Coba Lagi</button>
+          </div>
+
+          <div id="emptyState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+            Belum ada akun terdaftar.
+          </div>
+
+          <div id="usersList" class="space-y-2.5"></div>
+        </section>
+      </div>
+
+      <!-- TAB 2: REKAP LINTAS SHIFT & BULANAN -->
+      <div id="recapPanel" class="hidden space-y-4">
+        <section class="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-slate-900">Rentang Tanggal Rekap</h2>
+              <p class="text-xs text-slate-500">Mengelompokkan shift PAGI (08-20) dan MALAM (20-08 lintas tengah malam).</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="presetThisMonthBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Bulan Ini</button>
+              <button id="presetLastMonthBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Bulan Lalu</button>
+              <button id="preset7DaysBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">7 Hari</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+            <div>
+              <label for="recapFrom" class="block text-xs font-semibold text-slate-700 mb-1">Dari Tanggal</label>
+              <input id="recapFrom" type="date" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900" />
+            </div>
+            <div>
+              <label for="recapTo" class="block text-xs font-semibold text-slate-700 mb-1">Sampai Tanggal</label>
+              <input id="recapTo" type="date" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900" />
+            </div>
+            <button id="loadRecapBtn" type="button" class="min-h-[42px] px-4 py-2 rounded-lg bg-harbor-900 hover:bg-harbor-800 text-xs font-bold text-white">Tampilkan Rekap</button>
+            <div class="flex gap-1.5">
+              <button id="exportRecapXlsxBtn" type="button" class="flex-1 min-h-[42px] px-3 py-2 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-bold text-white">Excel (.xlsx)</button>
+              <button id="exportRecapCsvBtn" type="button" class="min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">CSV</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Recap Summary Metrics -->
+        <section class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="bg-white rounded-xl border border-slate-200 p-3.5">
+            <div class="text-[11px] font-semibold text-slate-500 uppercase">Total Truk / Box</div>
+            <div id="recapTruckBox" class="text-lg font-bold font-mono text-slate-900 mt-0.5">0 / 0</div>
+            <div id="recapShiftCount" class="text-[11px] text-slate-500">0 shift aktif</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-3.5">
+            <div class="text-[11px] font-semibold text-emerald-700 uppercase">Masuk (IN)</div>
+            <div id="recapInTotal" class="text-lg font-bold font-mono text-emerald-700 mt-0.5">0</div>
+            <div id="recapInSplit" class="text-[11px] font-mono text-slate-600">0x20' | 0x40'</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-3.5">
+            <div class="text-[11px] font-semibold text-blue-700 uppercase">Keluar (OUT)</div>
+            <div id="recapOutTotal" class="text-lg font-bold font-mono text-blue-700 mt-0.5">0</div>
+            <div id="recapOutSplit" class="text-[11px] font-mono text-slate-600">0x20' | 0x40'</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-3.5">
+            <div class="text-[11px] font-semibold text-slate-500 uppercase">Muatan FL / MT</div>
+            <div id="recapFlMt" class="text-lg font-bold font-mono text-slate-900 mt-0.5">0 / 0</div>
+            <div id="recapSizeSplit" class="text-[11px] font-mono text-slate-600">20': 0 | 40': 0</div>
+          </div>
+        </section>
+
+        <section class="space-y-2.5" aria-label="Rincian Per Shift">
+          <div id="recapLoadingState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+            Memuat rekap shift...
+          </div>
+          <div id="recapErrorState" role="alert" class="hidden bg-white rounded-xl border border-red-200 p-6 text-center space-y-3">
+            <p id="recapErrorMsg" class="text-sm text-red-700 font-medium"></p>
+            <button id="recapRetryBtn" type="button" class="min-h-[40px] px-4 py-2 rounded-lg bg-harbor-900 text-white text-xs font-semibold">Coba Lagi</button>
+          </div>
+          <div id="recapEmptyState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+            Belum ada transaksi pada rentang tanggal ini.
+          </div>
+          <div id="recapShiftList" class="space-y-2"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- CREATE / EDIT USER MODAL -->
+  <div
+    id="userModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="userModalTitle"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+  >
+    <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 bg-harbor-900 text-white border-b-2 border-cargo-600 flex items-center justify-between">
+        <h2 id="userModalTitle" class="text-base font-bold">Tambah Akun Baru</h2>
+        <button id="userModalCloseBtn" type="button" class="text-xs font-semibold text-slate-200 hover:text-white px-2 py-1">Tutup</button>
+      </div>
+
+      <form id="userForm" class="p-5 space-y-3.5 overflow-y-auto" novalidate>
+        <div id="userFormFeedback" role="alert" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-medium"></div>
+
+        <div>
+          <label for="uName" class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap / Panggilan</label>
+          <input id="uName" type="text" required placeholder="Contoh: Rizki" class="w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </div>
+
+        <div>
+          <label for="uEmail" class="block text-xs font-semibold text-slate-700 mb-1">Email Akun</label>
+          <input id="uEmail" type="email" required placeholder="nama@gate.rilah.site" class="w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </div>
+
+        <div>
+          <label for="uRole" class="block text-xs font-semibold text-slate-700 mb-1">Peran (Role)</label>
+          <select id="uRole" class="w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white">
+            <option value="officer">Officer (Petugas Lapangan / Android)</option>
+            <option value="planner">Planner (Web Board)</option>
+            <option value="admin">Admin (Kelola Akun + Semua Akses)</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label id="uPassLabel" for="uPass" class="block text-xs font-semibold text-slate-700">Kata Sandi (min. 8 karakter)</label>
+            <button id="generatePassBtn" type="button" class="text-xs font-semibold text-cargo-600 hover:text-cargo-700">Acak Sandi Kuat</button>
+          </div>
+          <div class="relative">
+            <input id="uPass" type="password" autocomplete="new-password" placeholder="Minimal 8 karakter" class="w-full min-h-[44px] rounded-lg border border-slate-300 pl-3 pr-16 py-2 text-sm font-mono text-slate-900" />
+            <button type="button" data-toggle-pass="uPass" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900">Lihat</button>
+          </div>
+        </div>
+
+        <div class="pt-2 border-t border-slate-200">
+          <label for="uAdminPass" class="block text-xs font-semibold text-slate-800 mb-1">Verifikasi Kata Sandi Admin Anda (wajib)</label>
+          <div class="relative">
+            <input id="uAdminPass" type="password" required autocomplete="current-password" placeholder="Masukkan kata sandi akun Anda" class="w-full min-h-[44px] rounded-lg border border-slate-300 pl-3 pr-16 py-2 text-sm text-slate-900" />
+            <button type="button" data-toggle-pass="uAdminPass" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900">Lihat</button>
+          </div>
+        </div>
+
+        <div class="pt-1 flex items-center justify-end gap-2">
+          <button id="userModalCancelBtn" type="button" class="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Batal</button>
+          <button id="userModalSubmitBtn" type="submit" class="min-h-[42px] px-4 py-2 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-bold text-white disabled:opacity-60">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- DELETE USER MODAL -->
+  <div
+    id="deleteModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="deleteModalTitle"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+  >
+    <div class="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200">
+        <h2 id="deleteModalTitle" class="text-base font-bold text-slate-900">Hapus Akun?</h2>
+      </div>
+      <form id="deleteForm" class="p-5 space-y-3.5" novalidate>
+        <p id="deleteDesc" class="text-sm text-slate-700"></p>
+        <div id="deleteFeedback" role="alert" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-medium bg-red-50 text-red-800 border border-red-200"></div>
+        <div>
+          <label for="deleteAdminPass" class="block text-xs font-semibold text-slate-800 mb-1">Verifikasi Kata Sandi Admin Anda (wajib)</label>
+          <div class="relative">
+            <input id="deleteAdminPass" type="password" required autocomplete="current-password" placeholder="Masukkan kata sandi akun Anda" class="w-full min-h-[44px] rounded-lg border border-slate-300 pl-3 pr-16 py-2 text-sm text-slate-900" />
+            <button type="button" data-toggle-pass="deleteAdminPass" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900">Lihat</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button id="deleteCancelBtn" type="button" class="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Batal</button>
+          <button id="deleteConfirmBtn" type="submit" class="min-h-[42px] px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white disabled:opacity-60">Ya, Hapus Akun</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastBanner" role="status" aria-live="polite" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"></div>
+
+  <script src="./admin.js"></script>
+</body>
+</html>
