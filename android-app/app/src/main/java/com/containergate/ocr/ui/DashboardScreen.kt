@@ -182,20 +182,42 @@ fun DashboardScreen(
     var clockTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showScanLockedDialog by remember { mutableStateOf(false) }
     var isRefreshingJadwalLock by remember { mutableStateOf(false) }
+    var userManuallyBrowsedShift by remember { mutableStateOf(false) }
+    var pendingShiftMismatchDirection by remember { mutableStateOf<String?>(null) }
 
     val scanDecision = remember(session, jadwalInfo, clockTickMillis) {
         ShiftScanGuard.evaluate(session, jadwalInfo, clockTickMillis)
     }
     val isReadOnlyMode = isGuest || !scanDecision.canScan
 
+    fun checkAutoShiftRollover() {
+        scope.launch {
+            val switched = repository.autoSwitchShiftIfRolloverDue(userManuallyBrowsedShift)
+            if (switched != null) {
+                Toast.makeText(
+                    context,
+                    "Shift otomatis beralih ke ${GateRepository.shiftLabel(switched.shiftType)} (${switched.shiftDate}).",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun handleScanRequest(direction: String) {
         val now = System.currentTimeMillis()
         clockTickMillis = now
         val latestDecision = ShiftScanGuard.evaluate(session, jadwalInfo, now)
-        if (latestDecision.canScan) {
-            onStartScan(direction)
-        } else {
+        if (!latestDecision.canScan) {
             showScanLockedDialog = true
+            return
+        }
+        val current = activeShift
+        val expectedDate = GateRepository.defaultShiftDate(now)
+        val expectedType = GateRepository.defaultShiftType(now)
+        if (current != null && (current.shiftDate != expectedDate || current.shiftType != expectedType)) {
+            pendingShiftMismatchDirection = direction
+        } else {
+            onStartScan(direction)
         }
     }
 
@@ -266,6 +288,7 @@ fun DashboardScreen(
 
     LaunchedEffect(Unit) {
         repository.ensureActiveShift()
+        checkAutoShiftRollover()
         repository.refreshSessionIfNeeded(force = false)
         repository.runDailyPhotoCleanupIfNeeded()
         refreshUpdateBanner(force = true)
@@ -277,6 +300,7 @@ fun DashboardScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
+                    checkAutoShiftRollover()
                     if (session.isAuthenticated) {
                         scope.launch {
                             repository.refreshSessionIfNeeded(force = false)
@@ -323,12 +347,13 @@ fun DashboardScreen(
         }
     }
 
-    // Re-evaluate shift / grace-period boundaries every 30s while Dashboard is open
+    // Re-evaluate shift / grace-period boundaries & auto shift rollover every 30s while Dashboard is open
     LaunchedEffect(lifecycleOwner) {
         while (isActive) {
             delay(30_000L)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 clockTickMillis = System.currentTimeMillis()
+                checkAutoShiftRollover()
             }
         }
     }
@@ -1063,6 +1088,8 @@ fun DashboardScreen(
                         onApplyShift = { date, type ->
                             scope.launch {
                                 val officer = session.officerName.ifBlank { activeShift?.officerName ?: currentJadwal.matchedName }
+                                val isCurrentNow = date == GateRepository.defaultShiftDate() && type == GateRepository.defaultShiftType()
+                                userManuallyBrowsedShift = !isCurrentNow
                                 repository.switchShift(date, type, officer)
                                 Toast.makeText(
                                     context,
@@ -1512,6 +1539,8 @@ fun DashboardScreen(
             onSelectShift = { date, type ->
                 scope.launch {
                     val officer = session.officerName.ifBlank { activeShift?.officerName ?: jadwalInfo?.matchedName ?: "rizki" }
+                    val isCurrentNow = date == GateRepository.defaultShiftDate() && type == GateRepository.defaultShiftType()
+                    userManuallyBrowsedShift = !isCurrentNow
                     repository.switchShift(date, type, officer)
                     showJadwalDialog = false
                     Toast.makeText(
@@ -1534,8 +1563,67 @@ fun DashboardScreen(
             onDismiss = { showShiftDialog = false },
             onSave = { date, type, officer ->
                 scope.launch {
+                    val isCurrentNow = date == GateRepository.defaultShiftDate() && type == GateRepository.defaultShiftType()
+                    userManuallyBrowsedShift = !isCurrentNow
                     repository.switchShift(date, type, officer)
                     showShiftDialog = false
+                }
+            }
+        )
+    }
+
+    val mismatchDir = pendingShiftMismatchDirection
+    if (mismatchDir != null && activeShift != null) {
+        val nowMs = System.currentTimeMillis()
+        val expectedDate = GateRepository.defaultShiftDate(nowMs)
+        val expectedType = GateRepository.defaultShiftType(nowMs)
+        AlertDialog(
+            onDismissRequest = { pendingShiftMismatchDirection = null },
+            title = {
+                Text(
+                    text = "Shift Berjalan Sudah Berubah",
+                    fontWeight = FontWeight.Bold,
+                    color = GateColors.HarborNavy
+                )
+            },
+            text = {
+                Text(
+                    text = "Layar saat ini masih membuka shift ${activeShift!!.shiftType} (${activeShift!!.shiftDate}), sedangkan sekarang sudah masuk shift $expectedType ($expectedDate).\n\nIngin langsung pindah ke shift $expectedType sebelum scan?",
+                    fontSize = 13.sp,
+                    color = GateColors.InkPrimary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val dir = mismatchDir
+                        pendingShiftMismatchDirection = null
+                        scope.launch {
+                            val officer = session.officerName.ifBlank { activeShift?.officerName ?: "Petugas Gerbang" }
+                            userManuallyBrowsedShift = false
+                            repository.switchShift(expectedDate, expectedType, officer)
+                            onStartScan(dir)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
+                ) {
+                    Text("Pindah ke $expectedType & Scan", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { pendingShiftMismatchDirection = null }) {
+                        Text("Batal")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val dir = mismatchDir
+                            pendingShiftMismatchDirection = null
+                            onStartScan(dir)
+                        }
+                    ) {
+                        Text("Tetap di Shift Ini", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         )

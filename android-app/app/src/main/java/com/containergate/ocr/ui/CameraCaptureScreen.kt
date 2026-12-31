@@ -484,8 +484,10 @@ fun CameraCaptureScreen(
                         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                             override fun onScale(detector: ScaleGestureDetector): Boolean {
                                 val cam = boundCamera ?: return false
-                                val maxZoom = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 4f
-                                val next = (zoomRatio * detector.scaleFactor).coerceIn(1f, maxZoom)
+                                val zoomState = cam.cameraInfo.zoomState.value
+                                val minZoom = zoomState?.minZoomRatio ?: 1f
+                                val maxZoom = zoomState?.maxZoomRatio ?: 4f
+                                val next = (zoomRatio * detector.scaleFactor).coerceIn(minZoom, maxZoom)
                                 zoomRatio = next
                                 cam.cameraControl.setZoomRatio(next)
                                 return true
@@ -605,7 +607,7 @@ fun CameraCaptureScreen(
                 )
             }
 
-            // Bottom camera controls (thumbnail strip for Auto AI + 1x/2x/3x zoom pills + Galeri + shutter + AI OCR)
+            // Bottom camera controls (thumbnail strip for Auto AI + Galeri + shutter + AI OCR; pinch-to-zoom on viewfinder)
             val isAutoFull = activeSlot == CaptureSlot.AUTO && autoFiles.size >= 3
             Column(
                 modifier = Modifier
@@ -639,28 +641,6 @@ fun CameraCaptureScreen(
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(1f to "1x", 2f to "2x", 3f to "3x").forEach { (ratio, label) ->
-                        val active = kotlin.math.abs(zoomRatio - ratio) < 0.25f
-                        Button(
-                            onClick = {
-                                val maxZ = boundCamera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 4f
-                                val clamped = ratio.coerceAtMost(maxZ)
-                                zoomRatio = clamped
-                                boundCamera?.cameraControl?.setZoomRatio(clamped)
-                            },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (active) GateColors.CargoOrange else Color.White.copy(alpha = 0.2f),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
                 }
 
                 Row(

@@ -271,19 +271,14 @@ fun ConfirmTransactionScreen(
         shiftTransactions,
         existing?.transaction?.id,
         direction,
-        licensePlate,
         containerDrafts.map { it.containerNumber }
     ) {
         DuplicateDetector.findMatchesForInput(
             existingTransactions = shiftTransactions,
             excludeTxId = existing?.transaction?.id,
             direction = direction,
-            licensePlate = licensePlate,
             containerNumbers = containerDrafts.map { it.containerNumber }
         )
-    }
-    val strongDuplicateMatches = remember(duplicateMatches) {
-        duplicateMatches.filter { it.isStrongContainerDuplicate }
     }
 
     fun pushUndoSnapshot(actionLabel: String) {
@@ -676,7 +671,7 @@ fun ConfirmTransactionScreen(
             Toast.makeText(context, "Nomor kontainer wajib diisi.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (strongDuplicateMatches.isNotEmpty()) {
+        if (duplicateMatches.isNotEmpty()) {
             pendingDuplicateConfirmShareWa = shareToWa
             return
         }
@@ -690,7 +685,7 @@ fun ConfirmTransactionScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (existing != null) "Edit Transaksi Gerbang" else "Konfirmasi & Edit Scan",
+                        text = if (existing != null) "Edit Transaksi" else "Konfirmasi Scan",
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
                     )
@@ -705,50 +700,7 @@ fun ConfirmTransactionScreen(
                     }
                 },
                 actions = {
-                    if (duplicateMatches.isNotEmpty()) {
-                val isStrong = strongDuplicateMatches.isNotEmpty()
-                val first = duplicateMatches.first()
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isStrong) GateColors.DangerBg else GateColors.AmberBg
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        (if (isStrong) GateColors.DangerText else GateColors.AmberText).copy(alpha = 0.45f)
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = if (isStrong) {
-                                "Peringatan: Data Kontainer Sama Sudah Terinput!"
-                            } else {
-                                "Catatan: Nopol Sama Sudah Pernah ${first.existingDirection} di Shift Ini"
-                            },
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = if (isStrong) GateColors.DangerText else GateColors.AmberText
-                        )
-                        val desc = if (isStrong) {
-                            "Kontainer ${first.matchedContainers.joinToString(", ")} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} (Nopol ${first.existingPlate}). Periksa kembali agar tidak dobel."
-                        } else {
-                            "Nopol ${first.existingPlate} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} di shift ini (dengan kontainer berbeda)."
-                        }
-                        Text(
-                            text = desc,
-                            fontSize = 12.sp,
-                            color = GateColors.InkPrimary
-                        )
-                    }
-                }
-            }
-
-            if (undoHistory.isNotEmpty()) {
+                    if (undoHistory.isNotEmpty()) {
                         IconButton(
                             onClick = { performUndo() },
                             enabled = !isSaving && !isDeleting && !isScanningGallery
@@ -790,7 +742,7 @@ fun ConfirmTransactionScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
@@ -798,10 +750,10 @@ fun ConfirmTransactionScreen(
                         enabled = !isSaving,
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp),
+                            .height(48.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Simpan Saja", fontWeight = FontWeight.Bold)
+                        Text("Simpan", fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -809,8 +761,8 @@ fun ConfirmTransactionScreen(
                         enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
                         modifier = Modifier
-                            .weight(1.3f)
-                            .height(50.dp),
+                            .weight(1.35f)
+                            .height(48.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Simpan & Kirim WA", fontWeight = FontWeight.Bold)
@@ -825,10 +777,9 @@ fun ConfirmTransactionScreen(
                 .padding(padding)
                 .consumeWindowInsets(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Direction + Time Card
             if (isScanningGallery) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LinearProgressIndicator(
@@ -844,41 +795,26 @@ fun ConfirmTransactionScreen(
             }
 
             if (duplicateMatches.isNotEmpty()) {
-                val isStrong = strongDuplicateMatches.isNotEmpty()
                 val first = duplicateMatches.first()
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isStrong) GateColors.DangerBg else GateColors.AmberBg
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        (if (isStrong) GateColors.DangerText else GateColors.AmberText).copy(alpha = 0.45f)
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = GateColors.DangerBg),
+                    border = BorderStroke(1.dp, GateColors.DangerText.copy(alpha = 0.45f)),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = if (isStrong) {
-                                "Peringatan: Data Kontainer Sama Sudah Terinput!"
-                            } else {
-                                "Catatan: Nopol Sama Sudah Pernah ${first.existingDirection} di Shift Ini"
-                            },
+                            text = "Kontainer Sama Sudah Terinput!",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = if (isStrong) GateColors.DangerText else GateColors.AmberText
+                            color = GateColors.DangerText
                         )
-                        val desc = if (isStrong) {
-                            "Kontainer ${first.matchedContainers.joinToString(", ")} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} (Nopol ${first.existingPlate}). Periksa kembali agar tidak dobel."
-                        } else {
-                            "Nopol ${first.existingPlate} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} di shift ini (dengan kontainer berbeda)."
-                        }
                         Text(
-                            text = desc,
+                            text = "Kontainer ${first.matchedContainers.joinToString(", ")} sudah tercatat ${first.existingDirection} jam ${first.existingTime} (Nopol ${first.existingPlate}). Periksa kembali agar tidak dobel.",
                             fontSize = 12.sp,
                             color = GateColors.InkPrimary
                         )
@@ -949,6 +885,7 @@ fun ConfirmTransactionScreen(
                 )
             }
 
+            // Direction + Time Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
                 border = BorderStroke(1.dp, GateColors.BorderSlate),
@@ -957,60 +894,75 @@ fun ConfirmTransactionScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = "ARAH & WAKTU",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GateColors.InkSecondary
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
                             onClick = { direction = DirectionType.IN },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp),
+                                .height(42.dp),
                             shape = RoundedCornerShape(8.dp),
+                            border = if (direction == DirectionType.IN) null else BorderStroke(1.dp, GateColors.BorderSlate),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (direction == DirectionType.IN) GateColors.EmeraldText else GateColors.PaperBg,
                                 contentColor = if (direction == DirectionType.IN) Color.White else GateColors.InkPrimary
                             )
                         ) {
-                            Text("MASUK (IN)", fontWeight = FontWeight.Bold)
+                            Text("MASUK (IN)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                         Button(
                             onClick = { direction = DirectionType.OUT },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp),
+                                .height(42.dp),
                             shape = RoundedCornerShape(8.dp),
+                            border = if (direction == DirectionType.OUT) null else BorderStroke(1.dp, GateColors.BorderSlate),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (direction == DirectionType.OUT) GateColors.CobaltText else GateColors.PaperBg,
                                 contentColor = if (direction == DirectionType.OUT) Color.White else GateColors.InkPrimary
                             )
                         ) {
-                            Text("KELUAR (OUT)", fontWeight = FontWeight.Bold)
+                            Text("KELUAR (OUT)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
-                    Column(
+                    HorizontalDivider(color = GateColors.BorderSlate)
+
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("Tanggal & Jam Transaksi", fontSize = 12.sp, color = GateColors.InkSecondary)
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "$transactionDate  |  ${SyncApiService.formatDisplayTime(displayTimeMillis)}",
+                                text = transactionDate,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = GateColors.InkSecondary
+                            )
+                            Text(
+                                text = SyncApiService.formatDisplayTime(displayTimeMillis),
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
+                                fontSize = 19.sp,
                                 color = GateColors.InkPrimary
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     val parts = transactionDate.split("-")
@@ -1050,11 +1002,12 @@ fun ConfirmTransactionScreen(
                                     ).show()
                                 },
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
                             ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Ubah Tanggal", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Tanggal", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
 
                             OutlinedButton(
@@ -1092,11 +1045,12 @@ fun ConfirmTransactionScreen(
                                     ).show()
                                 },
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
                             ) {
-                                Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Ubah Jam", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Jam", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1112,7 +1066,7 @@ fun ConfirmTransactionScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -1121,7 +1075,7 @@ fun ConfirmTransactionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Foto Truk & Nomor Polisi",
+                            text = "Truk & Nomor Polisi",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = GateColors.InkPrimary
@@ -1132,24 +1086,26 @@ fun ConfirmTransactionScreen(
                                     onClick = { rescanTruckPhoto() },
                                     enabled = !isScanningGallery,
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(8.dp)
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(34.dp)
                                 ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Baca Ulang", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("OCR", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                             OutlinedButton(
                                 onClick = { pickFromGallery(GalleryTarget.Truck) },
                                 enabled = !isScanningGallery,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(8.dp)
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(34.dp)
                             ) {
-                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (truckPhotoPath.isNotBlank()) "Ganti Galeri" else "Upload Galeri",
-                                    fontSize = 12.sp,
+                                    text = if (truckPhotoPath.isNotBlank()) "Ganti" else "Galeri",
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -1158,14 +1114,15 @@ fun ConfirmTransactionScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasDisplayablePhoto(truckPhotoPath)) {
                             Box(
                                 modifier = Modifier
-                                    .size(76.dp)
+                                    .size(72.dp)
                                     .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, GateColors.BorderSlate, RoundedCornerShape(10.dp))
                                     .background(GateColors.PaperBg)
                                     .clickable {
                                         zoomPhoto = ZoomPhotoRequest(
@@ -1184,14 +1141,14 @@ fun ConfirmTransactionScreen(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(4.dp)
-                                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                                        .padding(3.dp)
+                                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                                        .padding(2.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ZoomIn,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
@@ -1274,7 +1231,7 @@ fun ConfirmTransactionScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -1284,12 +1241,12 @@ fun ConfirmTransactionScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Kontainer ${index + 1}",
+                                    text = "Kontainer #${index + 1}",
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     color = GateColors.InkPrimary
                                 )
                                 Box(
@@ -1298,10 +1255,10 @@ fun ConfirmTransactionScreen(
                                             if (isValidIso) GateColors.EmeraldBg else GateColors.AmberBg,
                                             RoundedCornerShape(6.dp)
                                         )
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = if (isValidIso) "ISO 6346 Valid" else "Perlu Cek Manual",
+                                        text = if (isValidIso) "ISO OK" else "Cek ISO",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isValidIso) GateColors.EmeraldText else GateColors.AmberText
@@ -1317,8 +1274,9 @@ fun ConfirmTransactionScreen(
                                     OutlinedButton(
                                         onClick = { rescanContainerPhoto(index) },
                                         enabled = !isScanningGallery,
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 4.dp),
-                                        shape = RoundedCornerShape(8.dp)
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.height(34.dp)
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(13.dp))
                                         Spacer(Modifier.width(3.dp))
@@ -1329,7 +1287,8 @@ fun ConfirmTransactionScreen(
                                     onClick = { pickFromGallery(GalleryTarget.Container(index)) },
                                     enabled = !isScanningGallery,
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(8.dp)
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(34.dp)
                                 ) {
                                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -1345,12 +1304,14 @@ fun ConfirmTransactionScreen(
                                             pushUndoSnapshot("Hapus Kontainer ${index + 1}")
                                             pendingContainerSuggestions.remove(index)
                                             containerDrafts.removeAt(index)
-                                        }
+                                        },
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Delete,
                                             contentDescription = "Hapus kontainer ${index + 1}",
-                                            tint = GateColors.DangerText
+                                            tint = GateColors.DangerText,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -1424,8 +1385,9 @@ fun ConfirmTransactionScreen(
                             if (hasDisplayablePhoto(draft.containerPhotoPath)) {
                                 Box(
                                     modifier = Modifier
-                                        .size(68.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .size(72.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(1.dp, GateColors.BorderSlate, RoundedCornerShape(10.dp))
                                         .background(GateColors.PaperBg)
                                         .clickable {
                                             val label = if (draft.containerNumber.isNotBlank()) {
@@ -1448,7 +1410,7 @@ fun ConfirmTransactionScreen(
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(3.dp)
+                                            .padding(4.dp)
                                             .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
                                             .padding(2.dp)
                                     ) {
@@ -1471,7 +1433,7 @@ fun ConfirmTransactionScreen(
                                         isIsoValid = ContainerIsoParser.isValidIso6346(upper)
                                     )
                                 },
-                                label = { Text("Nomor Kontainer (11 karakter)") },
+                                label = { Text("Nomor Kontainer") },
                                 placeholder = { Text("EGSU1285244") },
                                 singleLine = true,
                                 textStyle = TextStyle(
@@ -1486,7 +1448,7 @@ fun ConfirmTransactionScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Bottom
                         ) {
                             OutlinedTextField(
                                 value = draft.isoCode,
@@ -1508,37 +1470,64 @@ fun ConfirmTransactionScreen(
                                         containerType = inferredType
                                     )
                                 },
-                                label = { Text("Kode ISO") },
+                                label = { Text("ISO") },
                                 placeholder = { Text("45G1") },
                                 singleLine = true,
-                                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-                                modifier = Modifier.weight(1f)
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                ),
+                                modifier = Modifier.weight(0.95f)
                             )
 
-                            ToggleSegment(
-                                options = listOf(ContainerSize.FT_20, ContainerSize.FT_40),
-                                selected = draft.sizeFeet,
-                                onSelect = { containerDrafts[index] = draft.copy(sizeFeet = it) },
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(
+                                modifier = Modifier.weight(1.05f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Ukuran",
+                                    fontSize = 11.sp,
+                                    color = GateColors.InkSecondary
+                                )
+                                ToggleSegment(
+                                    options = listOf(ContainerSize.FT_20, ContainerSize.FT_40),
+                                    selected = draft.sizeFeet,
+                                    onSelect = { containerDrafts[index] = draft.copy(sizeFeet = it) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
 
-                            ToggleSegment(
-                                options = listOf(LoadStatus.FL, LoadStatus.MT),
-                                selected = draft.loadStatus,
-                                onSelect = { containerDrafts[index] = draft.copy(loadStatus = it) },
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(
+                                modifier = Modifier.weight(1.05f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Muatan",
+                                    fontSize = 11.sp,
+                                    color = GateColors.InkSecondary
+                                )
+                                ToggleSegment(
+                                    options = listOf(LoadStatus.FL, LoadStatus.MT),
+                                    selected = draft.loadStatus,
+                                    onSelect = { containerDrafts[index] = draft.copy(loadStatus = it) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
+
+                        HorizontalDivider(color = GateColors.BorderSlate.copy(alpha = 0.7f))
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Tipe Kontainer (otomatis dari Kode ISO)",
+                                text = "Tipe Kontainer",
                                 fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = GateColors.InkSecondary
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 ContainerType.ALL.forEach { typeOption ->
                                     FilterChip(
@@ -1569,7 +1558,7 @@ fun ConfirmTransactionScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .height(46.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
@@ -1578,20 +1567,20 @@ fun ConfirmTransactionScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 
     val dupConfirmShare = pendingDuplicateConfirmShareWa
-    if (dupConfirmShare != null && strongDuplicateMatches.isNotEmpty()) {
-        val summaryLines = strongDuplicateMatches.take(3).joinToString("\n") { m ->
+    if (dupConfirmShare != null && duplicateMatches.isNotEmpty()) {
+        val summaryLines = duplicateMatches.take(3).joinToString("\n") { m ->
             "- ${m.matchedContainers.joinToString(", ")} (${m.existingDirection}, jam ${m.existingTime}, Nopol ${m.existingPlate})"
         }
         AlertDialog(
             onDismissRequest = { pendingDuplicateConfirmShareWa = null },
             title = {
                 Text(
-                    text = "Data Sama Terdeteksi!",
+                    text = "Kontainer Sama Terdeteksi!",
                     fontWeight = FontWeight.Bold,
                     color = GateColors.DangerText
                 )
@@ -1714,8 +1703,8 @@ private fun PhotoSlotOrganizerCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1730,7 +1719,7 @@ private fun PhotoSlotOrganizerCard(
                         color = GateColors.InkPrimary
                     )
                     Text(
-                        text = "Geser (drag) foto ke kiri/kanan untuk menukar slot & membaca ulang OCR.",
+                        text = "Geser foto untuk tukar slot & baca ulang OCR.",
                         fontSize = 11.sp,
                         color = GateColors.InkSecondary
                     )
@@ -1741,12 +1730,13 @@ private fun PhotoSlotOrganizerCard(
                         onClick = { onSwap(0, 1) },
                         enabled = enabled && (hasDisplayablePhoto(slots[0].photoPath) || hasDisplayablePhoto(slots[1].photoPath)),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.SwapHoriz,
                             contentDescription = "Tukar foto Truk dan Kontainer 1",
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text("Tukar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -1772,7 +1762,7 @@ private fun PhotoSlotOrganizerCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(108.dp)
+                            .height(96.dp)
                             .zIndex(if (isDragging) 10f else 0f)
                             .onGloballyPositioned { coords ->
                                 val x = coords.positionInParent().x
@@ -1933,8 +1923,9 @@ private fun ToggleSegment(
                 onClick = { onSelect(opt) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp),
+                    .height(48.dp),
                 shape = RoundedCornerShape(8.dp),
+                border = if (isSelected) null else BorderStroke(1.dp, GateColors.BorderSlate),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isSelected) GateColors.HarborNavy else GateColors.PaperBg,

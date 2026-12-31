@@ -6,7 +6,6 @@ import com.containergate.ocr.data.local.GateTransactionEntity
 import com.containergate.ocr.data.local.ShiftType
 import com.containergate.ocr.data.local.TransactionWithContainers
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,17 +48,15 @@ class DuplicateDetectorTest {
     }
 
     @Test
-    fun sameContainerSameDirection_flagsStrongDuplicate() {
+    fun sameContainerSameDirection_flagsDuplicate() {
         val existing = listOf(makeTx(1, "B9216UIZ", DirectionType.IN, listOf("EGSU1285244")))
         val matches = DuplicateDetector.findMatchesForInput(
             existingTransactions = existing,
             excludeTxId = null,
             direction = DirectionType.IN,
-            licensePlate = "B9999XYZ",
             containerNumbers = listOf("egsu 1285244")
         )
         assertEquals(1, matches.size)
-        assertTrue(matches.first().isStrongContainerDuplicate)
         assertEquals(listOf("EGSU1285244"), matches.first().matchedContainers)
     }
 
@@ -70,24 +67,21 @@ class DuplicateDetectorTest {
             existingTransactions = existing,
             excludeTxId = null,
             direction = DirectionType.OUT,
-            licensePlate = "B9216UIZ",
             containerNumbers = listOf("EGSU1285244")
         )
         assertTrue(matches.isEmpty())
     }
 
     @Test
-    fun samePlateDifferentContainer_flagsSoftPlateWarningOnly() {
+    fun samePlateDifferentContainer_isNotFlagged() {
         val existing = listOf(makeTx(1, "B9216UIZ", DirectionType.IN, listOf("EGSU1285244")))
         val matches = DuplicateDetector.findMatchesForInput(
             existingTransactions = existing,
             excludeTxId = null,
             direction = DirectionType.IN,
-            licensePlate = "B9216UIZ",
             containerNumbers = listOf("MSKU9988776")
         )
-        assertEquals(1, matches.size)
-        assertFalse(matches.first().isStrongContainerDuplicate)
+        assertTrue(matches.isEmpty())
     }
 
     @Test
@@ -97,7 +91,6 @@ class DuplicateDetectorTest {
             existingTransactions = existing,
             excludeTxId = 5L,
             direction = DirectionType.IN,
-            licensePlate = "B9216UIZ",
             containerNumbers = listOf("EGSU1285244")
         )
         assertTrue(matches.isEmpty())
@@ -107,8 +100,8 @@ class DuplicateDetectorTest {
     fun findDuplicateTransactionIds_identifiesAllDuplicatePairs() {
         val list = listOf(
             makeTx(1, "B1111AA", DirectionType.IN, listOf("MSKU1111111")),
-            makeTx(2, "B2222BB", DirectionType.IN, listOf("MSKU2222222")),
-            makeTx(3, "B1111AA", DirectionType.IN, listOf("MSKU1111111")),
+            makeTx(2, "B1111AA", DirectionType.IN, listOf("MSKU2222222")),
+            makeTx(3, "B9999ZZ", DirectionType.IN, listOf("MSKU1111111")),
             makeTx(4, "B1111AA", DirectionType.OUT, listOf("MSKU1111111"))
         )
         val dupIds = DuplicateDetector.findDuplicateTransactionIds(list)

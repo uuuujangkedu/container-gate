@@ -8,15 +8,15 @@ data class DuplicateMatch(
     val existingPlate: String,
     val existingDirection: String,
     val existingTime: String,
-    val matchedContainers: List<String>,
-    val isStrongContainerDuplicate: Boolean
+    val matchedContainers: List<String>
 )
 
 /**
- * Detects duplicate or potentially repeated transactions within the same operational shift.
- * - Strong duplicate: same container number AND same direction (IN/IN or OUT/OUT) in the active shift.
- * - Plate-only warning: same license plate AND same direction in the active shift (different container).
- * - Opposite direction (IN then OUT) is normal gate flow and never flagged as a duplicate.
+ * Detects duplicate container numbers within the same operational shift and direction.
+ * - Flags ONLY when a container number matches an existing transaction on the same direction
+ *   (IN/IN or OUT/OUT) in the active shift.
+ * - Same truck plate carrying different containers is completely normal and never flagged.
+ * - Opposite direction (IN then OUT) is normal gate flow and never flagged.
  */
 object DuplicateDetector {
 
@@ -27,12 +27,10 @@ object DuplicateDetector {
         existingTransactions: List<TransactionWithContainers>,
         excludeTxId: Long?,
         direction: String,
-        licensePlate: String,
         containerNumbers: List<String>
     ): List<DuplicateMatch> {
-        val cleanPlate = normalize(licensePlate)
         val cleanContainers = containerNumbers.map { normalize(it) }.filter { it.isNotBlank() }.toSet()
-        if (cleanPlate.isBlank() && cleanContainers.isEmpty()) return emptyList()
+        if (cleanContainers.isEmpty()) return emptyList()
 
         val matches = mutableListOf<DuplicateMatch>()
         for (item in existingTransactions) {
@@ -40,25 +38,22 @@ object DuplicateDetector {
             if (excludeTxId != null && tx.id == excludeTxId) continue
             if (!tx.direction.equals(direction, ignoreCase = true)) continue
 
-            val txPlate = normalize(tx.licensePlate)
             val txContainers = item.containers.map { normalize(it.containerNumber) }.filter { it.isNotBlank() }
             val commonContainers = txContainers.filter { it in cleanContainers }.distinct()
 
-            val samePlate = cleanPlate.isNotBlank() && txPlate == cleanPlate
-            if (commonContainers.isNotEmpty() || samePlate) {
+            if (commonContainers.isNotEmpty()) {
                 matches.add(
                     DuplicateMatch(
                         existingTxId = tx.id,
-                        existingPlate = txPlate,
+                        existingPlate = normalize(tx.licensePlate),
                         existingDirection = tx.direction,
                         existingTime = SyncApiService.formatDisplayTime(tx.displayTimeMillis),
-                        matchedContainers = commonContainers,
-                        isStrongContainerDuplicate = commonContainers.isNotEmpty()
+                        matchedContainers = commonContainers
                     )
                 )
             }
         }
-        return matches.sortedByDescending { it.isStrongContainerDuplicate }
+        return matches
     }
 
     /**

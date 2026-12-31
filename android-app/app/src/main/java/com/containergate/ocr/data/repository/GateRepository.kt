@@ -643,6 +643,28 @@ class GateRepository(
     }
 
     /**
+     * Automatically rolls over to the current shift (08:00 PAGI / 20:00 MALAM) when:
+     * - The user did not intentionally browse to a historical/other shift in this session, AND
+     * - The active shift has ended AND either has 0 records (immediate switch) or ended >= 1 hour ago
+     *   (>= 09:00 / >= 21:00 wrap-up grace).
+     */
+    suspend fun autoSwitchShiftIfRolloverDue(
+        userManuallyBrowsed: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): ShiftSessionEntity? {
+        if (userManuallyBrowsed) return null
+        val current = ensureActiveShift()
+        val currentCount = dao.getTransactionsWithContainersByShift(current.id).size
+        if (!shouldAutoRolloverShift(current.shiftDate, current.shiftType, currentCount, nowMillis)) {
+            return null
+        }
+        val targetDate = defaultShiftDate(nowMillis)
+        val targetType = defaultShiftType(nowMillis)
+        val officer = sessionPreferences.getCurrent().officerName.ifBlank { current.officerName }
+        return switchShift(targetDate, targetType, officer)
+    }
+
+    /**
      * Auto-aligns the active shift to match the officer's official schedule on jadwalbsi.rilah.site
      * only when the currently active shift is on today's date and has no local records yet
      * (never hijacks a historical shift the officer intentionally opened).
@@ -680,9 +702,62 @@ class GateRepository(
 
     companion object {
         private const val AUTH_REFRESH_INTERVAL_MS = 6L * 3600L * 1000L
+        const val ROLLOVER_GRACE_MS = 60L * 60L * 1000L
         const val DEFAULT_PHOTO_RETENTION_DAYS = 30
         fun todayDateString(): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        }
+
+        /**
+         * Returns the end timestamp (local time) of the given shift:
+         * - PAGI on D ends at D 20:00:00
+         * - MALAM on D ends at (D+1) 08:00:00
+         */
+        fun shiftEndMillis(shiftDate: String, shiftType: String): Long? {
+            val parts = shiftDate.split("-")
+            if (parts.size != 3) return null
+            val year = parts[0].toIntOrNull() ?: return null
+            val month = parts[1].toIntOrNull() ?: return null
+            val day = parts[2].toIntOrNull() ?: return null
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, month - 1)
+                set(Calendar.DAY_OF_MONTH, day)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (shiftType == ShiftType.PAGI) {
+                    set(Calendar.HOUR_OF_DAY, 20)
+                } else {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                    set(Calendar.HOUR_OF_DAY, 8)
+                }
+            }
+            return cal.timeInMillis
+        }
+
+        /**
+         * Decides whether an opened shift should auto-rollover to the current operational shift:
+         * - Never rolls over if already on the current shift.
+         * - Never rolls over a future shift that has not ended yet.
+         * - If the shift has ended and has 0 records -> rollover immediately (08:00 / 20:00).
+         * - If the shift has ended and has >= 1 records -> rollover after 1 hour wrap-up grace
+         *   (>= 09:00 / >= 21:00 or any older date).
+         */
+        fun shouldAutoRolloverShift(
+            shiftDate: String,
+            shiftType: String,
+            txCount: Int,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Boolean {
+            val targetDate = defaultShiftDate(nowMillis)
+            val targetType = defaultShiftType(nowMillis)
+            if (shiftDate == targetDate && shiftType == targetType) return false
+
+            val endMs = shiftEndMillis(shiftDate, shiftType) ?: return false
+            if (nowMillis < endMs) return false
+            if (txCount == 0) return true
+            return nowMillis >= endMs + ROLLOVER_GRACE_MS
         }
 
         /**
