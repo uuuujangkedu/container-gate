@@ -10,7 +10,7 @@ Usage:
     python export_pocketbase_dataset.py \
         --url https://gate.rilah.site \
         --email planner@gate.rilah.site \
-        --password "PlannerGate2026!" \
+        --password "<PASSWORD_PLANNER_ANDA>" \
         --out ./dataset_export
 """
 
