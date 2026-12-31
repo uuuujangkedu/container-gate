@@ -91,7 +91,7 @@
   </style>
   <script defer src="https://cdn.jsdelivr.net/npm/pocketbase@0.26.2/dist/pocketbase.umd.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./app.js?v=12"></script>
+  <script defer src="./app.js?v=13"></script>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
 
@@ -281,6 +281,19 @@
     </header>
 
     <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+      <!-- Real-time New Device Login Alert Banner -->
+      <section
+        id="loginAlertBanner"
+        role="alert"
+        class="hidden rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded bg-amber-600 text-white font-bold uppercase text-[10px] shrink-0">Peringatan Login</span>
+          <span id="loginAlertText" class="font-medium"></span>
+        </div>
+        <button id="loginAlertDismissBtn" type="button" class="min-h-[32px] px-2.5 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-xs font-semibold text-amber-900 shrink-0">Tutup</button>
+      </section>
+
       <!-- Guest Read-Only Mode Banner -->
       <section
         id="guestModeBanner"

@@ -22,6 +22,7 @@
     editContainers: [],
     deletedContainerIds: [],
     lastAuthRefreshAt: 0,
+    loggedInAt: Date.now(),
     jadwal: {
       data: null,
       weekOffset: 0,
@@ -51,6 +52,9 @@
     jadwalBtnText: document.getElementById('jadwalBtnText'),
     cgAdminLink: document.getElementById('cgAdminLink'),
     guestModeBanner: document.getElementById('guestModeBanner'),
+    loginAlertBanner: document.getElementById('loginAlertBanner'),
+    loginAlertText: document.getElementById('loginAlertText'),
+    loginAlertDismissBtn: document.getElementById('loginAlertDismissBtn'),
     aksiColHeader: document.getElementById('aksiColHeader'),
     refreshBtn: document.getElementById('refreshBtn'),
     exportCsvBtn: document.getElementById('exportCsvBtn'),
@@ -893,6 +897,22 @@
         scheduleSilentReload();
       });
 
+      await pb.collection('login_events').subscribe('*', (e) => {
+        if (e.action !== 'create' || !e.record) return;
+        const myId = pb.authStore.record?.id || '';
+        if (!myId || e.record.user !== myId) return;
+        if (Date.now() - state.loggedInAt < 6000) return;
+        const device = e.record.device_label || (e.record.client_type === 'android' ? 'Aplikasi Android' : 'Browser Web');
+        const ip = e.record.ip_address || '-';
+        const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        if (el.loginAlertText && el.loginAlertBanner) {
+          el.loginAlertText.textContent = `Perangkat lain baru saja masuk memakai akun Anda: ${device} (IP: ${ip}) pukul ${nowStr}.`;
+          el.loginAlertBanner.classList.remove('hidden');
+        }
+        playNotificationChime();
+        showToast(`Login baru terdeteksi: ${device}`);
+      });
+
       state.isSubscribed = true;
       setLiveStatus(true, 'Terhubung Live');
     } catch (_) {
@@ -906,6 +926,7 @@
     try {
       await pb.collection('gate_transactions').unsubscribe('*');
       await pb.collection('container_items').unsubscribe('*');
+      await pb.collection('login_events').unsubscribe('*');
     } catch (_) {
       // Ignore cleanup errors
     }
@@ -1855,6 +1876,8 @@
 
     try {
       await pb.collection('users').authWithPassword(email, password);
+      state.loggedInAt = Date.now();
+      if (el.loginAlertBanner) el.loginAlertBanner.classList.add('hidden');
       el.loginPassword.value = '';
       showBoardView();
     } catch (err) {
@@ -1946,6 +1969,11 @@
   });
 
   el.refreshBtn.addEventListener('click', () => loadAllData());
+  if (el.loginAlertDismissBtn && el.loginAlertBanner) {
+    el.loginAlertDismissBtn.addEventListener('click', () => {
+      el.loginAlertBanner.classList.add('hidden');
+    });
+  }
   el.retryLoadBtn.addEventListener('click', () => loadAllData());
   el.exportCsvBtn.addEventListener('click', openExportModal);
   if (el.exportCloseBtn) el.exportCloseBtn.addEventListener('click', closeExportModal);

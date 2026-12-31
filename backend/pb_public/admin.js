@@ -32,8 +32,17 @@
     logoutBtn: document.getElementById('logoutBtn'),
     tabAccountsBtn: document.getElementById('tabAccountsBtn'),
     tabRecapBtn: document.getElementById('tabRecapBtn'),
+    tabLogsBtn: document.getElementById('tabLogsBtn'),
     accountsPanel: document.getElementById('accountsPanel'),
     recapPanel: document.getElementById('recapPanel'),
+    logsPanel: document.getElementById('logsPanel'),
+    refreshLogsBtn: document.getElementById('refreshLogsBtn'),
+    logsLoadingState: document.getElementById('logsLoadingState'),
+    logsErrorState: document.getElementById('logsErrorState'),
+    logsErrorMsg: document.getElementById('logsErrorMsg'),
+    logsRetryBtn: document.getElementById('logsRetryBtn'),
+    logsEmptyState: document.getElementById('logsEmptyState'),
+    logsList: document.getElementById('logsList'),
     refreshBtn: document.getElementById('refreshBtn'),
     openCreateBtn: document.getElementById('openCreateBtn'),
 
@@ -748,19 +757,82 @@
     showToast(`CSV rekap diunduh: containergate_rekap_${tag}.csv`);
   }
 
+  function formatWibDateTime(isoStr) {
+    if (!isoStr) return '-';
+    const ms = Date.parse(isoStr.replace(' ', 'T'));
+    if (!Number.isFinite(ms)) return isoStr;
+    const d = new Date(ms + 7 * 3600 * 1000);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    const h = String(d.getUTCHours()).padStart(2, '0');
+    const min = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${y}-${m}-${day} ${h}:${min} WIB`;
+  }
+
+  async function loadLoginLogs() {
+    if (!el.logsList) return;
+    el.logsLoadingState.classList.remove('hidden');
+    el.logsErrorState.classList.add('hidden');
+    el.logsEmptyState.classList.add('hidden');
+    el.logsList.innerHTML = '';
+
+    try {
+      const data = await apiFetch('/api/admin/login-logs', { method: 'GET' });
+      const items = Array.isArray(data.items) ? data.items : [];
+      el.logsLoadingState.classList.add('hidden');
+      if (!items.length) {
+        el.logsEmptyState.classList.remove('hidden');
+        return;
+      }
+      el.logsList.innerHTML = items.map((item) => {
+        const isAndroid = item.clientType === 'android';
+        const clientBadge = isAndroid
+          ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 uppercase">ANDROID</span>'
+          : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700 uppercase">WEB</span>';
+        return `
+          <article class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-bold text-sm text-slate-900">${escapeHtml(item.userName)}</span>
+                ${roleBadgeHtml(item.userRole)}
+                ${clientBadge}
+              </div>
+              <div class="text-xs text-slate-600">${escapeHtml(item.deviceLabel)} &bull; <span class="font-mono text-slate-500">${escapeHtml(item.userEmail)}</span></div>
+            </div>
+            <div class="text-right font-mono text-xs shrink-0">
+              <div class="font-bold text-slate-900">${escapeHtml(formatWibDateTime(item.created))}</div>
+              <div class="text-[11px] text-slate-500">IP: ${escapeHtml(item.ipAddress)}</div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    } catch (err) {
+      el.logsLoadingState.classList.add('hidden');
+      el.logsErrorState.classList.remove('hidden');
+      el.logsErrorMsg.textContent = err.message || 'Gagal memuat riwayat login.';
+    }
+  }
+
   function switchAdminTab(tab) {
     state.activeTab = tab;
     const isAcc = tab === 'accounts';
+    const isRecap = tab === 'recap';
+    const isLogs = tab === 'logs';
     el.accountsPanel.classList.toggle('hidden', !isAcc);
-    el.recapPanel.classList.toggle('hidden', isAcc);
-    el.tabAccountsBtn.className = isAcc
-      ? 'min-h-[42px] rounded-lg bg-harbor-900 text-white text-xs sm:text-sm font-bold transition-colors'
-      : 'min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors';
-    el.tabRecapBtn.className = !isAcc
-      ? 'min-h-[42px] rounded-lg bg-harbor-900 text-white text-xs sm:text-sm font-bold transition-colors'
-      : 'min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors';
-    if (!isAcc && !state.recap) {
+    el.recapPanel.classList.toggle('hidden', !isRecap);
+    if (el.logsPanel) el.logsPanel.classList.toggle('hidden', !isLogs);
+
+    const activeCls = 'min-h-[42px] rounded-lg bg-harbor-900 text-white text-xs sm:text-sm font-bold transition-colors';
+    const idleCls = 'min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors';
+    el.tabAccountsBtn.className = isAcc ? activeCls : idleCls;
+    el.tabRecapBtn.className = isRecap ? activeCls : idleCls;
+    if (el.tabLogsBtn) el.tabLogsBtn.className = isLogs ? activeCls : idleCls;
+
+    if (isRecap && !state.recap) {
       applyRecapPreset('this_month');
+    } else if (isLogs) {
+      loadLoginLogs();
     }
   }
 
@@ -914,6 +986,9 @@
 
   el.tabAccountsBtn.addEventListener('click', () => switchAdminTab('accounts'));
   el.tabRecapBtn.addEventListener('click', () => switchAdminTab('recap'));
+  if (el.tabLogsBtn) el.tabLogsBtn.addEventListener('click', () => switchAdminTab('logs'));
+  if (el.refreshLogsBtn) el.refreshLogsBtn.addEventListener('click', loadLoginLogs);
+  if (el.logsRetryBtn) el.logsRetryBtn.addEventListener('click', loadLoginLogs);
   el.presetAllBtn.addEventListener('click', () => applyRecapPreset('all'));
   el.presetThisMonthBtn.addEventListener('click', () => applyRecapPreset('this_month'));
   el.presetLastMonthBtn.addEventListener('click', () => applyRecapPreset('last_month'));

@@ -8,6 +8,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,6 +47,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ContainerGateTheme {
                 val session by container.repository.sessionFlow.collectAsState()
+                val loginAlert by container.repository.loginAlertFlow.collectAsState()
                 val scope = rememberCoroutineScope()
 
                 var currentScreen by remember {
@@ -51,6 +56,12 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 var lastBackPressMillis by remember { mutableLongStateOf(0L) }
+
+                LaunchedEffect(loginAlert?.wasKicked) {
+                    if (loginAlert?.wasKicked == true) {
+                        currentScreen = AppScreen.Settings
+                    }
+                }
 
                 BackHandler(enabled = currentScreen !is AppScreen.Camera) {
                     when (currentScreen) {
@@ -163,6 +174,20 @@ class MainActivity : ComponentActivity() {
                             onSaved = { currentScreen = AppScreen.Dashboard }
                         )
                     }
+                }
+
+                val kickedAlert = loginAlert?.takeIf { it.wasKicked }
+                if (kickedAlert != null) {
+                    AlertDialog(
+                        onDismissRequest = { container.repository.dismissLoginAlert() },
+                        title = { Text("Masuk di Perangkat Lain") },
+                        text = { Text(kickedAlert.message) },
+                        confirmButton = {
+                            Button(onClick = { container.repository.dismissLoginAlert() }) {
+                                Text("Mengerti")
+                            }
+                        }
+                    )
                 }
             }
         }

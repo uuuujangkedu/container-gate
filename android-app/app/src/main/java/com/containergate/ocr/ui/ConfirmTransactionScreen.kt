@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
@@ -116,6 +117,14 @@ private sealed interface GalleryTarget {
     data object Truck : GalleryTarget
     data class Container(val index: Int) : GalleryTarget
 }
+
+private data class ConfirmPhotoSnapshot(
+    val truckPhotoPath: String,
+    val licensePlate: String,
+    val rawOcrPlate: String?,
+    val containerDrafts: List<ContainerDraft>,
+    val actionLabel: String
+)
 
 data class ConfirmTransactionInput(
     val existingTx: TransactionWithContainers? = null,
@@ -237,6 +246,33 @@ fun ConfirmTransactionScreen(
     var isSaving by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
+    val undoHistory = remember { mutableStateListOf<ConfirmPhotoSnapshot>() }
+
+    fun pushUndoSnapshot(actionLabel: String) {
+        undoHistory.add(
+            ConfirmPhotoSnapshot(
+                truckPhotoPath = truckPhotoPath,
+                licensePlate = licensePlate,
+                rawOcrPlate = rawOcrPlate,
+                containerDrafts = containerDrafts.map { it.copy() },
+                actionLabel = actionLabel
+            )
+        )
+        if (undoHistory.size > 15) {
+            undoHistory.removeAt(0)
+        }
+    }
+
+    fun performUndo() {
+        if (undoHistory.isEmpty() || isScanningGallery) return
+        val snap = undoHistory.removeAt(undoHistory.lastIndex)
+        truckPhotoPath = snap.truckPhotoPath
+        licensePlate = snap.licensePlate
+        rawOcrPlate = snap.rawOcrPlate
+        containerDrafts.clear()
+        containerDrafts.addAll(snap.containerDrafts.map { it.copy() })
+        Toast.makeText(context, "Dibatalkan: ${snap.actionLabel}", Toast.LENGTH_SHORT).show()
+    }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -262,6 +298,7 @@ fun ConfirmTransactionScreen(
 
             when (target) {
                 GalleryTarget.Truck -> {
+                    pushUndoSnapshot("Ganti Foto Truk")
                     truckPhotoPath = file.absolutePath
                     val knownPlates = runCatching { repository.getKnownFleetPlates() }.getOrDefault(emptySet())
                     val ocrRes = runCatching { ocrProcessor.scanLicensePlate(file, knownPlates) }.getOrNull()
@@ -277,6 +314,7 @@ fun ConfirmTransactionScreen(
                 is GalleryTarget.Container -> {
                     val idx = target.index
                     if (idx in containerDrafts.indices) {
+                        pushUndoSnapshot("Ganti Foto Kontainer ${idx + 1}")
                         val current = containerDrafts[idx]
                         val learnedPrefixes = runCatching { repository.getLearnedContainerPrefixes() }.getOrDefault(emptySet())
                         val ocrRes = runCatching { ocrProcessor.scanContainer(file, learnedPrefixes) }.getOrNull()
@@ -346,6 +384,7 @@ fun ConfirmTransactionScreen(
         val pathTo = getSlotPhotoPath(toIdx)
         if (pathFrom.isBlank() && pathTo.isBlank()) return
 
+        pushUndoSnapshot("Tukar ${slotLabel(fromIdx)} & ${slotLabel(toIdx)}")
         setSlotPhotoPath(fromIdx, pathTo)
         setSlotPhotoPath(toIdx, pathFrom)
 
@@ -475,6 +514,18 @@ fun ConfirmTransactionScreen(
                     }
                 },
                 actions = {
+                    if (undoHistory.isNotEmpty()) {
+                        IconButton(
+                            onClick = { performUndo() },
+                            enabled = !isSaving && !isDeleting && !isScanningGallery
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Urungkan perubahan foto",
+                                tint = Color(0xFFFDE68A)
+                            )
+                        }
+                    }
                     if (existing != null) {
                         IconButton(
                             onClick = { showDeleteConfirm = true },
@@ -555,6 +606,47 @@ fun ConfirmTransactionScreen(
                         fontSize = 12.sp,
                         color = GateColors.InkSecondary
                     )
+                }
+            }
+
+            if (undoHistory.isNotEmpty()) {
+                val lastAction = undoHistory.last().actionLabel
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = GateColors.AmberBg),
+                    border = BorderStroke(1.dp, GateColors.AmberText.copy(alpha = 0.4f)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Terakhir: $lastAction",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GateColors.InkPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { performUndo() },
+                            enabled = !isScanningGallery,
+                            colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Urungkan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
@@ -1056,7 +1148,10 @@ fun ConfirmTransactionScreen(
 
             if (containerDrafts.size < 2) {
                 OutlinedButton(
-                    onClick = { containerDrafts.add(ContainerDraft(sizeFeet = ContainerSize.FT_20)) },
+                    onClick = {
+                        pushUndoSnapshot("Tambah Kontainer #2")
+                        containerDrafts.add(ContainerDraft(sizeFeet = ContainerSize.FT_20))
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),

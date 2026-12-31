@@ -29,14 +29,23 @@ enum class RealtimeStatus {
     RECONNECTING
 }
 
+data class RemoteLoginEvent(
+    val userId: String,
+    val clientType: String,
+    val deviceLabel: String,
+    val ipAddress: String,
+    val sessionId: String,
+    val created: String
+)
+
 /**
  * Lightweight PocketBase SSE Realtime client using OkHttp streaming.
- * Subscribes to gate_transactions and container_items collections and notifies the repository
- * whenever the connection establishes or any remote create/update/delete arrives.
+ * Subscribes to gate_transactions, container_items, and login_events collections.
  */
 class PocketBaseRealtimeClient(
     private val onConnected: () -> Unit,
-    private val onRemoteChange: () -> Unit
+    private val onRemoteChange: () -> Unit,
+    private val onLoginEvent: (RemoteLoginEvent) -> Unit = {}
 ) {
     private val sseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -210,6 +219,25 @@ class PocketBaseRealtimeClient(
             eventName.startsWith("container_items")
         ) {
             onRemoteChange()
+            return
+        }
+
+        if (eventName.startsWith("login_events")) {
+            runCatching {
+                val root = JSONObject(data)
+                if (root.optString("action", "") != "create") return
+                val rec = root.optJSONObject("record") ?: return
+                onLoginEvent(
+                    RemoteLoginEvent(
+                        userId = rec.optString("user", ""),
+                        clientType = rec.optString("client_type", "web").lowercase(),
+                        deviceLabel = rec.optString("device_label", "Perangkat lain"),
+                        ipAddress = rec.optString("ip_address", "-"),
+                        sessionId = rec.optString("session_id", ""),
+                        created = rec.optString("created", "")
+                    )
+                )
+            }
         }
     }
 
@@ -221,6 +249,7 @@ class PocketBaseRealtimeClient(
                 JSONArray()
                     .put("gate_transactions/*")
                     .put("container_items/*")
+                    .put("login_events/*")
             )
             .toString()
 

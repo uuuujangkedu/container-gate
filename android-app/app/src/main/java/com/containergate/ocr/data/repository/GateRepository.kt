@@ -15,6 +15,7 @@ import com.containergate.ocr.data.remote.JadwalShiftResponse
 import com.containergate.ocr.data.remote.LoginResult
 import com.containergate.ocr.data.remote.PocketBaseRealtimeClient
 import com.containergate.ocr.data.remote.RealtimeStatus
+import com.containergate.ocr.data.remote.RemoteLoginEvent
 import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.data.remote.UnauthorizedSessionException
 import com.containergate.ocr.media.PrivatePhotoStorage
@@ -44,6 +45,14 @@ data class LocalPhotoCacheStats(
     val totalBytes: Long
 )
 
+data class LoginAlertInfo(
+    val deviceLabel: String,
+    val ipAddress: String,
+    val clientType: String,
+    val wasKicked: Boolean,
+    val message: String
+)
+
 data class ContainerDraft(
     val clientItemId: String = UUID.randomUUID().toString(),
     val containerNumber: String = "",
@@ -70,15 +79,55 @@ class GateRepository(
     private val refreshMutex = Mutex()
     private var debouncedPullJob: Job? = null
     private val _sessionExpired = MutableStateFlow(false)
+    private val _loginAlert = MutableStateFlow<LoginAlertInfo?>(null)
 
     private val realtimeClient = PocketBaseRealtimeClient(
         onConnected = { schedulePull(delayMs = 50L) },
-        onRemoteChange = { schedulePull(delayMs = 450L) }
+        onRemoteChange = { schedulePull(delayMs = 450L) },
+        onLoginEvent = { ev -> handleRemoteLoginEvent(ev) }
     )
 
     val sessionFlow: StateFlow<UserSessionState> = sessionPreferences.session
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeClient.status
     val sessionExpiredFlow: StateFlow<Boolean> = _sessionExpired.asStateFlow()
+    val loginAlertFlow: StateFlow<LoginAlertInfo?> = _loginAlert.asStateFlow()
+
+    fun dismissLoginAlert() {
+        _loginAlert.value = null
+    }
+
+    private fun handleRemoteLoginEvent(ev: RemoteLoginEvent) {
+        val session = sessionPreferences.getCurrent()
+        if (!session.isAuthenticated) return
+        if (session.userId.isNotBlank() && ev.userId != session.userId) return
+        if (ev.sessionId.isNotBlank() && ev.sessionId == session.androidSessionId) return
+
+        val role = session.userRole.lowercase()
+        val shouldKickSingleSession = ev.clientType == "android" && (role == "officer" || role == "planner")
+        val deviceText = ev.deviceLabel.ifBlank { if (ev.clientType == "android") "Perangkat Android lain" else "Browser Web" }
+        val ipText = ev.ipAddress.ifBlank { "-" }
+
+        if (shouldKickSingleSession) {
+            stopRealtime()
+            sessionPreferences.logout()
+            _sessionExpired.value = false
+            _loginAlert.value = LoginAlertInfo(
+                deviceLabel = deviceText,
+                ipAddress = ipText,
+                clientType = ev.clientType,
+                wasKicked = true,
+                message = "Akun Anda baru saja masuk di $deviceText (IP: $ipText). Perangkat ini otomatis keluar demi keamanan 1 akun 1 perangkat."
+            )
+        } else {
+            _loginAlert.value = LoginAlertInfo(
+                deviceLabel = deviceText,
+                ipAddress = ipText,
+                clientType = ev.clientType,
+                wasKicked = false,
+                message = "Perangkat lain baru saja masuk memakai akun Anda: $deviceText (IP: $ipText)."
+            )
+        }
+    }
 
     fun startRealtime() {
         val session = sessionPreferences.getCurrent()
@@ -362,12 +411,15 @@ class GateRepository(
             sessionPreferences.saveLoginSession(
                 serverUrl = serverUrl,
                 authToken = login.token,
+                userId = login.userId,
                 userEmail = login.email,
                 officerName = login.name,
-                userRole = login.role
+                userRole = login.role,
+                androidSessionId = login.activeAndroidSession
             )
             sessionPreferences.setLastAuthRefreshMillis(System.currentTimeMillis())
             _sessionExpired.value = false
+            _loginAlert.value = null
             dao.updateActiveShiftOfficerName(login.name)
             if (!login.role.equals("guest", ignoreCase = true)) {
                 triggerSyncNow()
@@ -379,6 +431,7 @@ class GateRepository(
 
     /**
      * Silently extends the PocketBase auth token (sliding 30-day session) when active.
+     * Also enforces officer/planner single-session Android policy if another phone logged in while offline.
      * Only flags sessionExpired on genuine HTTP 401 (never when offline).
      */
     suspend fun refreshSessionIfNeeded(force: Boolean = false): Result<Boolean> = refreshMutex.withLock {
@@ -395,13 +448,36 @@ class GateRepository(
         val res = syncApiService.refreshAuthToken(session.normalizedServerUrl, session.authToken)
         res.fold(
             onSuccess = { refreshed ->
+                val effectiveRole = refreshed.role.ifBlank { session.userRole }.lowercase()
+                val singleSessionApplies = effectiveRole == "officer" || effectiveRole == "planner"
+                if (
+                    singleSessionApplies &&
+                    session.androidSessionId.isNotBlank() &&
+                    refreshed.activeAndroidSession.isNotBlank() &&
+                    refreshed.activeAndroidSession != session.androidSessionId
+                ) {
+                    stopRealtime()
+                    sessionPreferences.logout()
+                    _sessionExpired.value = false
+                    _loginAlert.value = LoginAlertInfo(
+                        deviceLabel = "Perangkat Android lain",
+                        ipAddress = "-",
+                        clientType = "android",
+                        wasKicked = true,
+                        message = "Akun Anda sudah masuk di perangkat Android lain. Perangkat ini otomatis keluar."
+                    )
+                    return@fold Result.success(false)
+                }
+
                 val tokenChanged = refreshed.token != session.authToken
                 sessionPreferences.saveLoginSession(
                     serverUrl = session.normalizedServerUrl,
                     authToken = refreshed.token,
+                    userId = refreshed.userId.ifBlank { session.userId },
                     userEmail = refreshed.email.ifBlank { session.userEmail },
                     officerName = refreshed.name.ifBlank { session.officerName },
-                    userRole = refreshed.role.ifBlank { session.userRole }
+                    userRole = refreshed.role.ifBlank { session.userRole },
+                    androidSessionId = session.androidSessionId.ifBlank { refreshed.activeAndroidSession }
                 )
                 sessionPreferences.setLastAuthRefreshMillis(System.currentTimeMillis())
                 _sessionExpired.value = false

@@ -143,7 +143,7 @@
 
     <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-5 space-y-4">
       <!-- Tab Navigation -->
-      <nav aria-label="Menu Admin" class="bg-white rounded-xl border border-slate-200 p-1.5 grid grid-cols-2 gap-1.5">
+      <nav aria-label="Menu Admin" class="bg-white rounded-xl border border-slate-200 p-1.5 grid grid-cols-3 gap-1.5">
         <button
           id="tabAccountsBtn"
           type="button"
@@ -156,7 +156,14 @@
           type="button"
           class="min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors"
         >
-          Rekap Shift &amp; Bulanan
+          Rekap Shift
+        </button>
+        <button
+          id="tabLogsBtn"
+          type="button"
+          class="min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors"
+        >
+          Riwayat Login
         </button>
       </nav>
 
@@ -343,6 +350,27 @@
           <div id="recapRowList" class="hidden space-y-2"></div>
         </section>
       </div>
+
+      <!-- TAB 3: RIWAYAT LOGIN -->
+      <div id="logsPanel" class="hidden space-y-4">
+        <section class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Riwayat Login Perangkat (60 Terakhir)</h2>
+            <p class="text-xs text-slate-500">Mencatat waktu WIB, jenis perangkat (Android/Web), dan alamat IP setiap akun yang masuk.</p>
+          </div>
+          <button id="refreshLogsBtn" type="button" class="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Muat Ulang</button>
+        </section>
+
+        <section class="space-y-2" aria-label="Daftar riwayat login">
+          <div id="logsLoadingState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">Memuat riwayat login...</div>
+          <div id="logsErrorState" role="alert" class="hidden bg-white rounded-xl border border-red-200 p-6 text-center space-y-3">
+            <p id="logsErrorMsg" class="text-sm text-red-700 font-medium"></p>
+            <button id="logsRetryBtn" type="button" class="min-h-[40px] px-4 py-2 rounded-lg bg-harbor-900 text-white text-xs font-semibold">Coba Lagi</button>
+          </div>
+          <div id="logsEmptyState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">Belum ada riwayat login tercatat.</div>
+          <div id="logsList" class="space-y-2"></div>
+        </section>
+      </div>
     </main>
   </div>
 
@@ -443,6 +471,6 @@
   <!-- TOAST -->
   <div id="toastBanner" role="status" aria-live="polite" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"></div>
 
-  <script src="./admin.js?v=12"></script>
+  <script src="./admin.js?v=13"></script>
 </body>
 </html>

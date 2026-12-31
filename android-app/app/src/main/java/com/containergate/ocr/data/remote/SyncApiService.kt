@@ -1,5 +1,6 @@
 package com.containergate.ocr.data.remote
 
+import android.os.Build
 import com.containergate.ocr.data.local.ContainerItemEntity
 import com.containergate.ocr.data.local.ContainerSize
 import com.containergate.ocr.data.local.ContainerType
@@ -27,9 +28,11 @@ import java.util.concurrent.TimeUnit
 
 data class LoginResult(
     val token: String,
+    val userId: String = "",
     val email: String,
     val name: String,
-    val role: String
+    val role: String,
+    val activeAndroidSession: String = ""
 )
 
 data class JadwalEntry(
@@ -128,8 +131,22 @@ class SyncApiService {
                 .put("password", password)
                 .toString()
 
+            val deviceLabel = buildString {
+                append("Android ")
+                val mfg = Build.MANUFACTURER?.trim().orEmpty()
+                val model = Build.MODEL?.trim().orEmpty()
+                if (model.startsWith(mfg, ignoreCase = true)) {
+                    append(model)
+                } else {
+                    if (mfg.isNotBlank()) append("$mfg ")
+                    append(model)
+                }
+            }.trim().ifBlank { "Aplikasi Android" }
+
             val request = Request.Builder()
                 .url("$baseUrl/api/collections/users/auth-with-password")
+                .header("X-Client-Type", "android")
+                .header("X-Device-Label", deviceLabel)
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
@@ -144,9 +161,11 @@ class SyncApiService {
                 val record = json.getJSONObject("record")
                 LoginResult(
                     token = token,
+                    userId = record.optString("id", ""),
                     email = record.optString("email", email.trim()),
                     name = record.optString("name", "").ifBlank { email.substringBefore("@") },
-                    role = record.optString("role", "officer").ifBlank { "officer" }
+                    role = record.optString("role", "officer").ifBlank { "officer" },
+                    activeAndroidSession = record.optString("active_android_session", "")
                 )
             }
         }
@@ -182,9 +201,11 @@ class SyncApiService {
                 val recEmail = record.optString("email", "")
                 LoginResult(
                     token = token,
+                    userId = record.optString("id", ""),
                     email = recEmail,
                     name = record.optString("name", "").ifBlank { recEmail.substringBefore("@") },
-                    role = record.optString("role", "officer").ifBlank { "officer" }
+                    role = record.optString("role", "officer").ifBlank { "officer" },
+                    activeAndroidSession = record.optString("active_android_session", "")
                 )
             }
         }

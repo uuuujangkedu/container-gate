@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
@@ -117,6 +118,7 @@ import com.containergate.ocr.ui.theme.GateColors
 import com.containergate.ocr.update.AppReleaseInfo
 import com.containergate.ocr.update.AppUpdateManager
 import com.containergate.ocr.update.InstallLaunchResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
@@ -153,6 +155,7 @@ fun DashboardScreen(
     val pendingSyncCount by repository.observePendingSyncCount().collectAsState(initial = 0)
     val realtimeStatus by repository.realtimeStatus.collectAsState()
     val sessionExpired by repository.sessionExpiredFlow.collectAsState()
+    val loginAlert by repository.loginAlertFlow.collectAsState()
     val isGuest = session.isGuest
 
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
@@ -296,6 +299,51 @@ fun DashboardScreen(
     var zoomPhoto by remember { mutableStateOf<ZoomPhotoRequest?>(null) }
     var pendingDeleteTx by remember { mutableStateOf<TransactionWithContainers?>(null) }
     var isDeletingTx by remember { mutableStateOf(false) }
+    var pendingUndoDeleteTx by remember { mutableStateOf<TransactionWithContainers?>(null) }
+    var undoDeleteJob by remember { mutableStateOf<Job?>(null) }
+
+    fun finalizePendingDeleteNow(target: TransactionWithContainers) {
+        scope.launch {
+            val plate = target.transaction.licensePlate
+            val remoteOk = repository.deleteTransaction(target.transaction.id)
+            if (!remoteOk) {
+                Toast.makeText(
+                    context,
+                    "$plate dihapus di HP (offline). Hapus di Web Board jika masih tampil.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    fun scheduleUndoableDelete(target: TransactionWithContainers) {
+        // Commit any previous pending delete immediately before staging the new one
+        pendingUndoDeleteTx?.let { prev ->
+            undoDeleteJob?.cancel()
+            finalizePendingDeleteNow(prev)
+        }
+        pendingUndoDeleteTx = target
+        undoDeleteJob = scope.launch {
+            delay(6_000L)
+            val toCommit = pendingUndoDeleteTx
+            if (toCommit?.transaction?.id == target.transaction.id) {
+                pendingUndoDeleteTx = null
+                finalizePendingDeleteNow(toCommit)
+            }
+        }
+    }
+
+    fun undoPendingDelete() {
+        val restored = pendingUndoDeleteTx ?: return
+        undoDeleteJob?.cancel()
+        undoDeleteJob = null
+        pendingUndoDeleteTx = null
+        Toast.makeText(
+            context,
+            "Penghapusan ${restored.transaction.licensePlate} dibatalkan.",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedTxIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -344,10 +392,12 @@ fun DashboardScreen(
         }
     }
 
-    val filteredTransactions = remember(transactions, searchQuery, selectedFilter) {
+    val filteredTransactions = remember(transactions, searchQuery, selectedFilter, pendingUndoDeleteTx) {
+        val hiddenDeleteId = pendingUndoDeleteTx?.transaction?.id
         val q = searchQuery.trim().lowercase()
         transactions.filter { item ->
             val tx = item.transaction
+            if (hiddenDeleteId != null && tx.id == hiddenDeleteId) return@filter false
             val filterMatch = when (selectedFilter) {
                 DashboardFilter.ALL -> true
                 DashboardFilter.IN -> tx.direction == DirectionType.IN
@@ -705,6 +755,90 @@ fun DashboardScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     color = GateColors.CargoOrange
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val activeLoginAlert = loginAlert
+            if (activeLoginAlert != null && !activeLoginAlert.wasKicked) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.AmberBg),
+                        border = BorderStroke(1.dp, GateColors.AmberText.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Peringatan Login Perangkat Lain",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = GateColors.AmberText
+                                )
+                                Text(
+                                    text = activeLoginAlert.message,
+                                    fontSize = 12.sp,
+                                    color = GateColors.InkPrimary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(onClick = { repository.dismissLoginAlert() }) {
+                                Text("Tutup", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val undoTx = pendingUndoDeleteTx
+            if (undoTx != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.HarborNavy),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Transaksi ${undoTx.transaction.licensePlate} dihapus",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Ketuk Urungkan dalam 6 detik untuk membatalkan.",
+                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { undoPendingDelete() },
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Urungkan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1266,26 +1400,13 @@ fun DashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        isDeletingTx = true
-                        scope.launch {
-                            val remoteOk = repository.deleteTransaction(target.transaction.id)
-                            isDeletingTx = false
-                            pendingDeleteTx = null
-                            Toast.makeText(
-                                context,
-                                if (remoteOk) {
-                                    "Transaksi $plate berhasil dihapus."
-                                } else {
-                                    "Dihapus di HP. Hapus di server gagal (offline), silakan hapus dari Web Board jika masih tampil."
-                                },
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
+                        pendingDeleteTx = null
+                        scheduleUndoableDelete(target)
                     },
                     enabled = !isDeletingTx,
                     colors = ButtonDefaults.buttonColors(containerColor = GateColors.DangerText)
                 ) {
-                    Text(if (isDeletingTx) "Menghapus..." else "Hapus", fontWeight = FontWeight.Bold)
+                    Text("Hapus", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
