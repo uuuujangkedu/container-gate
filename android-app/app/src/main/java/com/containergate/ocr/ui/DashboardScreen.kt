@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -75,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -306,6 +309,10 @@ fun DashboardScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isNavbarSearchActive by remember { mutableStateOf(false) }
     val navbarSearchFocusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val showScrollToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 2 }
+    }
     var selectedFilter by remember { mutableStateOf(DashboardFilter.ALL) }
 
     LaunchedEffect(isNavbarSearchActive) {
@@ -754,6 +761,7 @@ fun DashboardScreen(
                 .padding(padding)
         ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 116.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1180,6 +1188,32 @@ fun DashboardScreen(
                         },
                         onEditClick = { onEditTransaction(txId) },
                         onDeleteClick = { pendingDeleteTx = item }
+                    )
+                }
+            }
+        }
+
+        // Floating Scroll-to-Top button (appears once scrolled past top cards)
+        if (showScrollToTop && pendingUndoDeleteTx == null) {
+            val scrollBtnBottom = if (!isGuest && !isKeyboardOpen) 104.dp else 20.dp
+            Surface(
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                shape = CircleShape,
+                color = GateColors.HarborNavy,
+                contentColor = Color.White,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = scrollBtnBottom)
+                    .size(46.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Kembali ke atas",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }

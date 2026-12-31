@@ -67,6 +67,7 @@
     duplicateAlertBar: document.getElementById('duplicateAlertBar'),
     duplicateAlertText: document.getElementById('duplicateAlertText'),
     duplicateFilterToggleBtn: document.getElementById('duplicateFilterToggleBtn'),
+    scrollTopBtn: document.getElementById('scrollTopBtn'),
     aksiColHeader: document.getElementById('aksiColHeader'),
     refreshBtn: document.getElementById('refreshBtn'),
     exportCsvBtn: document.getElementById('exportCsvBtn'),
@@ -2107,6 +2108,14 @@
     el.duplicateFilterToggleBtn.addEventListener('click', () => {
       state.onlyDuplicates = !state.onlyDuplicates;
       renderBoard();
+    });
+  }
+  if (el.scrollTopBtn) {
+    window.addEventListener('scroll', () => {
+      el.scrollTopBtn.classList.toggle('hidden', window.scrollY < 320);
+    }, { passive: true });
+    el.scrollTopBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   }
   el.retryLoadBtn.addEventListener('click', () => loadAllData());
