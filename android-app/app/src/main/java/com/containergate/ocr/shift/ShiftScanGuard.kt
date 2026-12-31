@@ -11,6 +11,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 enum class ShiftScanReason {
+    GUEST_READ_ONLY,
     ON_SHIFT,
     GRACE_PERIOD,
     ADMIN_BYPASS,
@@ -65,6 +66,20 @@ object ShiftScanGuard {
             .trim()
             .lowercase()
         val isAdmin = effectiveRole == "admin"
+        val isGuest = effectiveRole == "guest"
+
+        if (isGuest) {
+            return ShiftScanDecision(
+                canScan = false,
+                reason = ShiftScanReason.GUEST_READ_ONLY,
+                currentShiftDate = currentShiftDate,
+                currentShiftType = currentShiftType,
+                scheduledOfficers = emptyList(),
+                userEntryToday = null,
+                title = "Mode Tamu (Lihat Saja)",
+                message = "Akun ini hanya dapat melihat data transaksi dan foto tanpa melakukan scan atau perubahan."
+            )
+        }
 
         // Offline / not authenticated / schedule not fetched yet -> fail open
         if (!session.isAuthenticated || jadwal == null) {

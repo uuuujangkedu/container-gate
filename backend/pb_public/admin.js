@@ -190,6 +190,9 @@
     if (r === 'planner') {
       return '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800 uppercase">PLANNER</span>';
     }
+    if (r === 'guest') {
+      return '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700 uppercase">TAMU</span>';
+    }
     return '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 uppercase">OFFICER</span>';
   }
 
@@ -594,7 +597,7 @@
                 <span class="font-mono font-semibold text-xs text-harbor-900">${escapeHtml(r.licensePlate || '-')}</span>
               </div>
               <div class="text-[11px] text-slate-500">
-                ${escapeHtml(r.actualDate)} ${escapeHtml(r.displayTime)} &bull; ${escapeHtml(r.shiftLabel)} &bull; Petugas: ${escapeHtml(r.officerName || '-')}
+                ${escapeHtml(r.actualDate)} ${escapeHtml(r.displayTime)} &bull; ${escapeHtml(r.shiftLabel)} &bull; Petugas: ${escapeHtml(r.officerName || '-')}${r.updatedBy ? ` &bull; <span class="text-amber-700 font-semibold">Diedit: ${escapeHtml(r.updatedBy)}</span>` : ''}
               </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -1123,15 +1126,53 @@
     setInstallVisible(false);
   });
 
+  let lastAdminRefreshAt = 0;
+  async function refreshAdminSession(force = false) {
+    if (!state.token) return;
+    const now = Date.now();
+    if (!force && now - lastAdminRefreshAt < 6 * 3600 * 1000) return;
+    try {
+      const res = await apiFetch('/api/collections/users/auth-refresh', { method: 'POST' });
+      if (res && res.token && res.record) {
+        if (String(res.record.role || '').toLowerCase() !== 'admin') {
+          clearAuth();
+          showLoginView('Akses ditolak. Peran akun Anda bukan Admin.');
+          return;
+        }
+        saveAuth(res.token, res.record);
+        lastAdminRefreshAt = Date.now();
+        el.adminIdentityText.textContent = `${res.record.name || 'Admin'} (${res.record.email || ''})`;
+      }
+    } catch (_) {
+      // apiFetch already handles 401/403 logout
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.token) {
+      refreshAdminSession(false);
+    }
+  });
+
   if ('serviceWorker' in navigator) {
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloading) return;
+      swReloading = true;
+      window.location.reload();
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     });
   }
 
   // Boot
   if (loadStoredAuth()) {
     showAdminView();
+    refreshAdminSession(true);
   } else {
     showLoginView();
   }

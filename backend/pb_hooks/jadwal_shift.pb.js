@@ -218,8 +218,21 @@ routerAdd(
     );
 
     const isAdmin = userRole === "admin";
+    const isGuest = userRole === "guest";
     let scanPermission;
-    if (isUserOnActiveShift) {
+    if (isGuest) {
+      scanPermission = {
+        canScan: false,
+        reasonCode: "GUEST_READ_ONLY",
+        isGraceAllowed: false,
+        isAdminBypass: false,
+        currentShiftDate: activeShiftDate,
+        currentShiftType: currentShiftType,
+        graceLabel: graceLabel,
+        scheduledOfficers: activeShiftOfficers,
+        message: "Mode Tamu (Lihat Saja). Akun ini hanya dapat memantau data tanpa scan atau mengubah transaksi.",
+      };
+    } else if (isUserOnActiveShift) {
       scanPermission = {
         canScan: true,
         reasonCode: "ON_SHIFT",
@@ -346,6 +359,9 @@ onRecordCreateRequest((e) => {
   const userRole = String(authRecord.getString("role") || "officer").trim().toLowerCase();
   if (userRole === "admin") {
     return e.next();
+  }
+  if (userRole === "guest") {
+    throw new ForbiddenError("Mode Tamu hanya dapat melihat data (tidak dapat menambah transaksi).");
   }
 
   const supaUrl = String(

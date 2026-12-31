@@ -21,6 +21,7 @@
     editingTxId: null,
     editContainers: [],
     deletedContainerIds: [],
+    lastAuthRefreshAt: 0,
     jadwal: {
       data: null,
       weekOffset: 0,
@@ -48,6 +49,9 @@
     soundIcon: document.getElementById('soundIcon'),
     jadwalBtn: document.getElementById('jadwalBtn'),
     jadwalBtnText: document.getElementById('jadwalBtnText'),
+    cgAdminLink: document.getElementById('cgAdminLink'),
+    guestModeBanner: document.getElementById('guestModeBanner'),
+    aksiColHeader: document.getElementById('aksiColHeader'),
     refreshBtn: document.getElementById('refreshBtn'),
     exportCsvBtn: document.getElementById('exportCsvBtn'),
     userNameDisplay: document.getElementById('userNameDisplay'),
@@ -271,6 +275,51 @@
   function updateSoundButtonUI() {
     el.soundToggleBtn.setAttribute('aria-pressed', String(state.soundEnabled));
     el.soundIcon.textContent = state.soundEnabled ? 'Suara: Aktif' : 'Suara: Mati';
+  }
+
+  function getCurrentUserRole() {
+    return String(pb.authStore.record?.role || '').trim().toLowerCase();
+  }
+
+  function isGuestUser() {
+    return getCurrentUserRole() === 'guest';
+  }
+
+  function isAdminUser() {
+    return getCurrentUserRole() === 'admin';
+  }
+
+  function applyRoleUi() {
+    const model = pb.authStore.record;
+    const role = getCurrentUserRole();
+    const roleLabel = role === 'guest' ? 'tamu (lihat saja)' : (role || 'tim');
+    el.userNameDisplay.textContent = model?.name || model?.email || 'Planner';
+    el.userRoleDisplay.textContent = roleLabel;
+    if (el.cgAdminLink) {
+      el.cgAdminLink.classList.toggle('hidden', !isAdminUser());
+    }
+    if (el.guestModeBanner) {
+      el.guestModeBanner.classList.toggle('hidden', !isGuestUser());
+    }
+    if (el.aksiColHeader) {
+      el.aksiColHeader.classList.toggle('hidden', isGuestUser());
+    }
+  }
+
+  async function refreshAuthSession(force = false) {
+    if (!pb.authStore.isValid) return;
+    const now = Date.now();
+    if (!force && now - state.lastAuthRefreshAt < 6 * 3600 * 1000) return;
+    try {
+      await pb.collection('users').authRefresh();
+      state.lastAuthRefreshAt = Date.now();
+      applyRoleUi();
+    } catch (err) {
+      if (err && err.status === 401) {
+        handleLogout();
+        showToast('Sesi login telah berakhir. Silakan masuk kembali.');
+      }
+    }
   }
 
   function setLiveStatus(connected, text) {
@@ -667,23 +716,32 @@
             </td>
             <td class="py-3.5 px-3 align-top">
               <div class="text-sm font-medium text-slate-800">${escapeHtml(tx.officer_name)}</div>
+              ${
+                tx.updated_by
+                  ? `<div class="mt-0.5 text-[11px] text-amber-700 font-medium" title="Terakhir diperbarui oleh ${escapeHtml(tx.updated_by)}">Diedit: ${escapeHtml(tx.updated_by)}</div>`
+                  : ''
+              }
             </td>
-            <td class="py-3.5 pl-2 pr-4 align-top text-right whitespace-nowrap">
-              <div class="inline-flex items-center gap-1.5">
-                <button
-                  type="button"
-                  data-edit-tx="${escapeHtml(tx.id)}"
-                  aria-label="Edit transaksi ${escapeHtml(compactCode(tx.license_plate))}"
-                  class="min-h-[32px] px-2.5 py-1 rounded border border-harbor-700/30 bg-harbor-50 hover:bg-blue-100 text-xs font-semibold text-harbor-900 transition-colors"
-                >Edit</button>
-                <button
-                  type="button"
-                  data-delete-tx="${escapeHtml(tx.id)}"
-                  aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
-                  class="min-h-[32px] px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 transition-colors"
-                >Hapus</button>
-              </div>
-            </td>
+            ${
+              isGuestUser()
+                ? ''
+                : `<td class="py-3.5 pl-2 pr-4 align-top text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-edit-tx="${escapeHtml(tx.id)}"
+                        aria-label="Edit transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                        class="min-h-[32px] px-2.5 py-1 rounded border border-harbor-700/30 bg-harbor-50 hover:bg-blue-100 text-xs font-semibold text-harbor-900 transition-colors"
+                      >Edit</button>
+                      <button
+                        type="button"
+                        data-delete-tx="${escapeHtml(tx.id)}"
+                        aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                        class="min-h-[32px] px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 transition-colors"
+                      >Hapus</button>
+                    </div>
+                  </td>`
+            }
           </tr>
         `;
       })
@@ -736,19 +794,30 @@
             <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
               ${renderPhotosMarkup(tx, photos)}
               <div class="flex flex-wrap items-center gap-2 ml-auto">
-                <span class="text-xs text-slate-600">Petugas: <strong class="text-slate-800">${escapeHtml(tx.officer_name)}</strong></span>
-                <button
-                  type="button"
-                  data-edit-tx="${escapeHtml(tx.id)}"
-                  aria-label="Edit transaksi ${escapeHtml(compactCode(tx.license_plate))}"
-                  class="min-h-[40px] px-3 rounded-lg border border-harbor-700/30 bg-harbor-50 hover:bg-blue-100 text-xs font-semibold text-harbor-900"
-                >Edit</button>
-                <button
-                  type="button"
-                  data-delete-tx="${escapeHtml(tx.id)}"
-                  aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
-                  class="min-h-[40px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700"
-                >Hapus</button>
+                <div class="text-right">
+                  <span class="text-xs text-slate-600">Petugas: <strong class="text-slate-800">${escapeHtml(tx.officer_name)}</strong></span>
+                  ${
+                    tx.updated_by
+                      ? `<div class="text-[11px] text-amber-700 font-medium">Diedit: ${escapeHtml(tx.updated_by)}</div>`
+                      : ''
+                  }
+                </div>
+                ${
+                  isGuestUser()
+                    ? ''
+                    : `<button
+                        type="button"
+                        data-edit-tx="${escapeHtml(tx.id)}"
+                        aria-label="Edit transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                        class="min-h-[40px] px-3 rounded-lg border border-harbor-700/30 bg-harbor-50 hover:bg-blue-100 text-xs font-semibold text-harbor-900"
+                      >Edit</button>
+                      <button
+                        type="button"
+                        data-delete-tx="${escapeHtml(tx.id)}"
+                        aria-label="Hapus transaksi ${escapeHtml(compactCode(tx.license_plate))}"
+                        class="min-h-[40px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700"
+                      >Hapus</button>`
+                }
               </div>
             </div>
           </article>
@@ -907,6 +976,7 @@
   }
 
   function openDeleteModal(txId) {
+    if (isGuestUser()) return;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) return;
     const items = (state.containersByTx.get(tx.id) || []).slice().sort((a, b) => a.sequence_order - b.sequence_order);
@@ -1077,6 +1147,7 @@
   }
 
   function openEditTxModal(txId) {
+    if (isGuestUser()) return;
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx || !el.editTxModal) return;
 
@@ -1716,12 +1787,11 @@
   }
 
   function showBoardView() {
-    const model = pb.authStore.record;
-    el.userNameDisplay.textContent = model?.name || model?.email || 'Planner';
-    el.userRoleDisplay.textContent = model?.role || 'tim';
+    applyRoleUi();
     el.loginView.classList.add('hidden');
     el.boardView.classList.remove('hidden');
     updateSoundButtonUI();
+    refreshAuthSession(true);
     loadAllData();
     startRealtimeSubscriptions();
     fetchJadwalShift(0, false)
@@ -1733,6 +1803,12 @@
       })
       .catch(() => {});
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && pb.authStore.isValid) {
+      refreshAuthSession(false);
+    }
+  });
 
   function showLoginView() {
     stopRealtimeSubscriptions();

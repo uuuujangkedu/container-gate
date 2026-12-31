@@ -109,6 +109,21 @@ interface GateDao {
     @Query("UPDATE container_items SET remoteRecordId = :remoteId WHERE id = :itemId")
     suspend fun updateContainerRemoteId(itemId: Long, remoteId: String)
 
+    // Local photo cache management (synced transactions only)
+    @Transaction
+    @Query("SELECT * FROM gate_transactions WHERE syncStatus = 'SYNCED' AND remoteRecordId IS NOT NULL")
+    suspend fun getAllSyncedTransactions(): List<TransactionWithContainers>
+
+    @Transaction
+    @Query("SELECT * FROM gate_transactions WHERE syncStatus = 'SYNCED' AND remoteRecordId IS NOT NULL AND capturedAtMillis < :cutoffMillis")
+    suspend fun getSyncedTransactionsOlderThan(cutoffMillis: Long): List<TransactionWithContainers>
+
+    @Query("UPDATE gate_transactions SET truckPhotoPath = :photoPath WHERE id = :txId")
+    suspend fun updateTransactionPhotoPath(txId: Long, photoPath: String)
+
+    @Query("UPDATE container_items SET containerPhotoPath = :photoPath WHERE id = :itemId")
+    suspend fun updateContainerPhotoPath(itemId: Long, photoPath: String)
+
     // On-device Fleet & Prefix Memory for ML adaptation
     @Query("SELECT DISTINCT licensePlate FROM gate_transactions WHERE licensePlate != '' ORDER BY id DESC LIMIT :limit")
     suspend fun getRecentVerifiedPlates(limit: Int = 300): List<String>

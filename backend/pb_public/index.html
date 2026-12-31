@@ -91,7 +91,7 @@
   </style>
   <script defer src="https://cdn.jsdelivr.net/npm/pocketbase@0.26.2/dist/pocketbase.umd.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./app.js?v=10"></script>
+  <script defer src="./app.js?v=11"></script>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
 
@@ -215,6 +215,15 @@
             <span id="jadwalBtnText">Jadwal Shift</span>
           </button>
 
+          <a
+            id="cgAdminLink"
+            href="/admin.html"
+            class="hidden min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-xs font-semibold text-amber-100 border border-amber-300/40 inline-flex items-center transition-colors"
+            title="Buka panel CG Admin (Kelola Akun dan Rekap)"
+          >
+            CG Admin
+          </a>
+
           <button
             id="refreshBtn"
             type="button"
@@ -272,6 +281,18 @@
     </header>
 
     <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+      <!-- Guest Read-Only Mode Banner -->
+      <section
+        id="guestModeBanner"
+        aria-label="Mode Tamu Lihat Saja"
+        class="hidden rounded-xl border border-slate-300 bg-slate-100 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700"
+      >
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-slate-700 text-white font-bold uppercase text-[10px]">Mode Tamu</span>
+          <span>Anda masuk dengan akses <strong>Lihat Saja</strong>. Anda dapat memantau data, memperbesar foto, mencari, dan mengekspor laporan tanpa mengubah data.</span>
+        </div>
+      </section>
+
       <!-- Summary Strip -->
       <section aria-label="Ringkasan transaksi shift" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
         <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
@@ -452,7 +473,7 @@
                 <th scope="col" class="py-3 px-3">Kontainer (1 / 2)</th>
                 <th scope="col" class="py-3 px-3 w-48">Foto Bukti</th>
                 <th scope="col" class="py-3 px-3 w-32">Petugas</th>
-                <th scope="col" class="py-3 pl-2 pr-4 w-24 text-right">Aksi</th>
+                <th id="aksiColHeader" scope="col" class="py-3 pl-2 pr-4 w-24 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody id="txTableBody" class="divide-y divide-slate-200 text-sm"></tbody>

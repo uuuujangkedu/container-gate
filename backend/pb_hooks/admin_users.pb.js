@@ -27,7 +27,7 @@ routerAdd(
       });
     }
 
-    const roleRank = { admin: 0, planner: 1, officer: 2 };
+    const roleRank = { admin: 0, planner: 1, officer: 2, guest: 3 };
     items.sort((a, b) => {
       const ra = roleRank[String(a.role).toLowerCase()];
       const rb = roleRank[String(b.role).toLowerCase()];
@@ -69,7 +69,7 @@ routerAdd(
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
     const role = String(body.role || "officer").trim().toLowerCase();
-    const allowedRoles = ["officer", "planner", "admin"];
+    const allowedRoles = ["officer", "planner", "admin", "guest"];
 
     if (!adminPassword || !authRecord.validatePassword(adminPassword)) {
       return e.json(400, { message: "Kata sandi Admin Anda tidak cocok." });
@@ -84,7 +84,7 @@ routerAdd(
       return e.json(400, { message: "Kata sandi akun baru minimal 8 karakter." });
     }
     if (allowedRoles.indexOf(role) === -1) {
-      return e.json(400, { message: "Peran tidak valid. Pilih officer, planner, atau admin." });
+      return e.json(400, { message: "Peran tidak valid. Pilih officer, planner, admin, atau guest." });
     }
 
     try {
@@ -159,7 +159,7 @@ routerAdd(
     const email = String(body.email || "").trim().toLowerCase();
     const role = String(body.role || "").trim().toLowerCase();
     const newPassword = String(body.newPassword || "");
-    const allowedRoles = ["officer", "planner", "admin"];
+    const allowedRoles = ["officer", "planner", "admin", "guest"];
 
     if (!adminPassword || !authRecord.validatePassword(adminPassword)) {
       return e.json(400, { message: "Kata sandi Admin Anda tidak cocok." });
@@ -391,6 +391,7 @@ routerAdd(
         direction: rec.getString("direction") || "IN",
         licensePlate: String(rec.getString("license_plate") || "").toUpperCase().replace(/\s+/g, ""),
         officerName: rec.getString("officer_name") || "-",
+        updatedBy: rec.getString("updated_by") || "",
         isSharedToWa: Boolean(rec.getBool("is_shared_to_wa")),
         isProcessed: Boolean(rec.getBool("is_processed_by_planner")),
         capturedAt: rec.getString("captured_at") || "",
@@ -468,6 +469,7 @@ routerAdd(
           validIso: "",
           sequenceOrder: "",
           officerName: tx.officerName,
+          updatedBy: tx.updatedBy,
           capturedAt: tx.capturedAt,
         });
       } else {
@@ -507,6 +509,7 @@ routerAdd(
             validIso: c.isIsoValid ? "VALID" : "CEK_MANUAL",
             sequenceOrder: c.sequenceOrder,
             officerName: tx.officerName,
+            updatedBy: tx.updatedBy,
             capturedAt: tx.capturedAt,
           });
         }

@@ -19,6 +19,12 @@ data class UserSessionState(
     val isConfigured: Boolean
         get() = isAuthenticated || isOfflineOnly
 
+    val isGuest: Boolean
+        get() = userRole.equals("guest", ignoreCase = true)
+
+    val isAdmin: Boolean
+        get() = userRole.equals("admin", ignoreCase = true)
+
     val normalizedServerUrl: String
         get() = serverUrl.trim().trimEnd('/')
 
@@ -90,9 +96,22 @@ class SessionPreferences(context: Context) {
         _session.value = loadSession()
     }
 
+    fun getLastAuthRefreshMillis(): Long = prefs.getLong(KEY_LAST_AUTH_REFRESH, 0L)
+
+    fun setLastAuthRefreshMillis(millis: Long) {
+        prefs.edit().putLong(KEY_LAST_AUTH_REFRESH, millis).apply()
+    }
+
+    fun getLastPhotoCleanupMillis(): Long = prefs.getLong(KEY_LAST_PHOTO_CLEANUP, 0L)
+
+    fun setLastPhotoCleanupMillis(millis: Long) {
+        prefs.edit().putLong(KEY_LAST_PHOTO_CLEANUP, millis).apply()
+    }
+
     fun logout() {
         prefs.edit()
             .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_LAST_AUTH_REFRESH)
             .putBoolean(KEY_OFFLINE_ONLY, false)
             .apply()
         _session.value = loadSession()
@@ -106,5 +125,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_OFFICER_NAME = "officer_name"
         private const val KEY_USER_ROLE = "user_role"
         private const val KEY_OFFLINE_ONLY = "offline_only"
+        private const val KEY_LAST_AUTH_REFRESH = "last_auth_refresh_millis"
+        private const val KEY_LAST_PHOTO_CLEANUP = "last_photo_cleanup_millis"
     }
 }

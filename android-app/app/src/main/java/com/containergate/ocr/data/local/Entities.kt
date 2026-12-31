@@ -88,7 +88,8 @@ data class GateTransactionEntity(
     val remoteRecordId: String? = null,
     val lastSyncError: String? = null,
     val rawOcrPlate: String? = null,
-    val isSharedToWa: Boolean = false
+    val isSharedToWa: Boolean = false,
+    val updatedBy: String? = null
 )
 
 @Entity(

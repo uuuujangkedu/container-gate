@@ -113,14 +113,20 @@ class MainActivity : ComponentActivity() {
                             whatsAppShareHelper = container.whatsAppShareHelper,
                             shiftExportManager = container.shiftExportManager,
                             appUpdateManager = container.appUpdateManager,
-                            onStartScan = { dir -> currentScreen = AppScreen.Camera(dir) },
+                            onStartScan = { dir ->
+                                if (!session.isGuest) {
+                                    currentScreen = AppScreen.Camera(dir)
+                                }
+                            },
                             onEditTransaction = { txId ->
-                                scope.launch {
-                                    val existing = container.repository.getTransaction(txId)
-                                    if (existing != null) {
-                                        currentScreen = AppScreen.Confirm(
-                                            ConfirmTransactionInput(existingTx = existing)
-                                        )
+                                if (!session.isGuest) {
+                                    scope.launch {
+                                        val existing = container.repository.getTransaction(txId)
+                                        if (existing != null) {
+                                            currentScreen = AppScreen.Confirm(
+                                                ConfirmTransactionInput(existingTx = existing)
+                                            )
+                                        }
                                     }
                                 }
                             },

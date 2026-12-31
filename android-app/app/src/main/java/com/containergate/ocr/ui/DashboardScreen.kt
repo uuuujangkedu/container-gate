@@ -152,6 +152,8 @@ fun DashboardScreen(
     val activeShift by repository.observeActiveShift().collectAsState(initial = null)
     val pendingSyncCount by repository.observePendingSyncCount().collectAsState(initial = 0)
     val realtimeStatus by repository.realtimeStatus.collectAsState()
+    val sessionExpired by repository.sessionExpiredFlow.collectAsState()
+    val isGuest = session.isGuest
 
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
@@ -215,6 +217,8 @@ fun DashboardScreen(
 
     LaunchedEffect(Unit) {
         repository.ensureActiveShift()
+        repository.refreshSessionIfNeeded(force = false)
+        repository.runDailyPhotoCleanupIfNeeded()
         refreshUpdateBanner(force = true)
         refreshJadwal(forceRefresh = false)
     }
@@ -225,8 +229,13 @@ fun DashboardScreen(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     if (session.isAuthenticated) {
+                        scope.launch {
+                            repository.refreshSessionIfNeeded(force = false)
+                        }
                         repository.startRealtime()
-                        repository.triggerSyncNow()
+                        if (!session.isGuest) {
+                            repository.triggerSyncNow()
+                        }
                         repository.schedulePull(delayMs = 50L)
                         refreshJadwal(forceRefresh = false)
                     } else {
@@ -573,7 +582,7 @@ fun DashboardScreen(
                         )
                     }
                 )
-            } else {
+            } else if (!isGuest) {
                 val isScanLocked = !scanDecision.canScan
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -702,7 +711,87 @@ fun DashboardScreen(
                 }
             }
 
-            if (pendingSyncCount > 0) {
+            if (sessionExpired) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.DangerBg),
+                        border = BorderStroke(1.dp, GateColors.DangerText.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sesi login telah berakhir",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = GateColors.DangerText
+                                )
+                                Text(
+                                    text = "Data lokal tetap aman. Masuk ulang untuk melanjutkan sinkronisasi.",
+                                    fontSize = 12.sp,
+                                    color = GateColors.InkPrimary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = onOpenSettings,
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.HarborNavy),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Masuk Ulang", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isGuest) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GateColors.PaperBg),
+                        border = BorderStroke(1.dp, GateColors.HarborNavy.copy(alpha = 0.3f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mode Tamu (Lihat Saja)",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = GateColors.HarborNavy
+                                )
+                                Text(
+                                    text = "Anda dapat melihat data live, zoom foto, cari, dan export tanpa mengubah data.",
+                                    fontSize = 12.sp,
+                                    color = GateColors.InkSecondary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenSettings,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Akun", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pendingSyncCount > 0 && !isGuest) {
                 item {
                     SyncPendingBanner(
                         pendingCount = pendingSyncCount,
@@ -719,10 +808,11 @@ fun DashboardScreen(
                 }
             }
 
-            if (scanDecision.reason == ShiftScanReason.OFF_SHIFT ||
+            if (!isGuest && (
+                scanDecision.reason == ShiftScanReason.OFF_SHIFT ||
                 scanDecision.reason == ShiftScanReason.GRACE_PERIOD ||
                 scanDecision.reason == ShiftScanReason.ADMIN_BYPASS
-            ) {
+            )) {
                 item {
                     ShiftScanGuardBanner(
                         decision = scanDecision,
@@ -758,6 +848,7 @@ fun DashboardScreen(
                 ShiftSummaryCard(
                     activeShift = activeShift,
                     transactions = filteredTransactions,
+                    isGuest = isGuest,
                     onSwitchShift = { showShiftDialog = true },
                     onExportCsv = {
                         if (activeShift == null || transactions.isEmpty()) {
@@ -820,7 +911,11 @@ fun DashboardScreen(
                                 color = GateColors.InkPrimary
                             )
                             Text(
-                                text = "Tekan tombol + SCAN di kanan bawah untuk memotret truk dan kontainer.",
+                                text = if (isGuest) {
+                                    "Belum ada data transaksi pada shift ini. Tekan Lihat Shift untuk melihat tanggal lain."
+                                } else {
+                                    "Tekan tombol SCAN IN atau SCAN OUT di bawah untuk memotret truk dan kontainer."
+                                },
                                 fontSize = 13.sp,
                                 color = GateColors.InkSecondary
                             )
@@ -832,11 +927,12 @@ fun DashboardScreen(
                     val txId = item.transaction.id
                     TransactionCard(
                         txWithContainers = item,
+                        isGuest = isGuest,
                         isSelectionMode = isSelectionMode,
                         isSelected = txId in selectedTxIds,
                         onToggleSelect = { toggleTxSelection(txId) },
                         onLongPress = {
-                            if (!isSelectionMode) {
+                            if (!isGuest && !isSelectionMode) {
                                 isSelectionMode = true
                                 selectedTxIds = setOf(txId)
                             }
@@ -1463,6 +1559,7 @@ private fun SyncPendingBanner(
 private fun ShiftSummaryCard(
     activeShift: ShiftSessionEntity?,
     transactions: List<TransactionWithContainers>,
+    isGuest: Boolean = false,
     onSwitchShift: () -> Unit,
     onExportCsv: () -> Unit
 ) {
@@ -1556,7 +1653,7 @@ private fun ShiftSummaryCard(
                         onClick = onSwitchShift,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("Ganti Shift", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (isGuest) "Lihat Shift" else "Ganti Shift", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = onExportCsv,
@@ -1746,6 +1843,7 @@ private fun StatPill(label: String, value: String, valueColor: Color) {
 @Composable
 private fun TransactionCard(
     txWithContainers: TransactionWithContainers,
+    isGuest: Boolean = false,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
@@ -1849,19 +1947,21 @@ private fun TransactionCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (tx.isSharedToWa) GateColors.EmeraldBg else GateColors.AmberBg)
-                            .clickable { onToggleWaShared() }
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = if (tx.isSharedToWa) "WA Terkirim" else "Belum WA",
-                            color = if (tx.isSharedToWa) GateColors.EmeraldText else GateColors.AmberText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    if (!isGuest) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (tx.isSharedToWa) GateColors.EmeraldBg else GateColors.AmberBg)
+                                .clickable { onToggleWaShared() }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (tx.isSharedToWa) "WA Terkirim" else "Belum WA",
+                                color = if (tx.isSharedToWa) GateColors.EmeraldText else GateColors.AmberText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                     StatusBadge(text = syncLabel, bg = syncBg, fg = syncFg)
                 }
@@ -1912,6 +2012,15 @@ private fun TransactionCard(
                 }
             }
 
+            if (!tx.updatedBy.isNullOrBlank()) {
+                Text(
+                    text = "Diedit oleh: ${tx.updatedBy}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = GateColors.AmberText
+                )
+            }
+
             // Thumbnails + Action Buttons
             Row(
                 modifier = Modifier
@@ -1952,53 +2061,62 @@ private fun TransactionCard(
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.size(38.dp)
+                if (!isGuest) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Hapus transaksi ${tx.licensePlate}",
-                            tint = GateColors.DangerText
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onEditClick,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    if (tx.isSharedToWa) {
-                        OutlinedButton(
-                            onClick = onWhatsAppClick,
-                            border = BorderStroke(1.dp, GateColors.EmeraldText.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GateColors.EmeraldText),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp)
+                        IconButton(
+                            onClick = onDeleteClick,
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("WA Lagi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Hapus transaksi ${tx.licensePlate}",
+                                tint = GateColors.DangerText
+                            )
                         }
-                    } else {
-                        Button(
-                            onClick = onWhatsAppClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText),
+                        OutlinedButton(
+                            onClick = onEditClick,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("WA", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (tx.isSharedToWa) {
+                            OutlinedButton(
+                                onClick = onWhatsAppClick,
+                                border = BorderStroke(1.dp, GateColors.EmeraldText.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = GateColors.EmeraldText),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("WA Lagi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onWhatsAppClick,
+                                colors = ButtonDefaults.buttonColors(containerColor = GateColors.EmeraldText),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("WA", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
+                } else {
+                    Text(
+                        text = "Petugas: ${tx.officerName}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = GateColors.InkSecondary
+                    )
                 }
             }
         }

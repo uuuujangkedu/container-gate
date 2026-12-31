@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
@@ -50,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.containergate.ocr.BuildConfig
 import com.containergate.ocr.data.local.UserSessionState
 import com.containergate.ocr.data.repository.GateRepository
+import com.containergate.ocr.data.repository.LocalPhotoCacheStats
 import com.containergate.ocr.ui.theme.GateColors
 import com.containergate.ocr.update.AppReleaseInfo
 import com.containergate.ocr.update.AppUpdateManager
@@ -118,7 +121,15 @@ fun ServerSettingsScreen(
     var isSavingAccount by remember { mutableStateOf(false) }
     var accountFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
+    var photoCacheStats by remember { mutableStateOf<LocalPhotoCacheStats?>(null) }
+    var isCleaningCache by remember { mutableStateOf(false) }
+    var cacheStatusText by remember { mutableStateOf<String?>(null) }
+
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        photoCacheStats = repository.getSyncedLocalPhotoCacheStats()
+    }
 
     // Dedicated focused sub-view when editing account credentials
     if (session.isAuthenticated && isEditingAccount) {
@@ -426,16 +437,19 @@ fun ServerSettingsScreen(
                                         fontSize = 16.sp,
                                         color = GateColors.InkPrimary
                                     )
+                                    val roleBadgeLabel = if (session.isGuest) "TAMU (LIHAT SAJA)" else session.userRole.uppercase()
+                                    val roleBadgeBg = if (session.isGuest) GateColors.PaperBg else GateColors.EmeraldBg
+                                    val roleBadgeFg = if (session.isGuest) GateColors.HarborNavy else GateColors.EmeraldText
                                     Box(
                                         modifier = Modifier
-                                            .background(GateColors.EmeraldBg, RoundedCornerShape(6.dp))
+                                            .background(roleBadgeBg, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = session.userRole.uppercase(),
+                                            text = roleBadgeLabel,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = GateColors.EmeraldText
+                                            color = roleBadgeFg
                                         )
                                     }
                                 }
@@ -834,6 +848,98 @@ fun ServerSettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Local synced photo cache cleanup card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = GateColors.CardSurface),
+                border = BorderStroke(1.dp, GateColors.BorderSlate),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CleaningServices,
+                            contentDescription = null,
+                            tint = GateColors.HarborNavy
+                        )
+                        Column {
+                            Text(
+                                text = "Cache Foto Lokal di HP",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GateColors.InkPrimary
+                            )
+                            val stats = photoCacheStats
+                            val statsLabel = if (stats == null) {
+                                "Menghitung penyimpanan lokal..."
+                            } else {
+                                val mb = stats.totalBytes / (1024f * 1024f)
+                                "${stats.fileCount} foto tersinkron (${String.format("%.2f", mb)} MB)"
+                            }
+                            Text(
+                                text = statsLabel,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = GateColors.InkSecondary
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Foto transaksi yang sudah tersinkron otomatis dibersihkan setelah ${GateRepository.DEFAULT_PHOTO_RETENTION_DAYS} hari agar memori HP tidak penuh. Foto asli tetap tersimpan aman di server.",
+                        fontSize = 12.sp,
+                        color = GateColors.InkSecondary
+                    )
+
+                    if (!cacheStatusText.isNullOrBlank()) {
+                        Text(
+                            text = cacheStatusText!!,
+                            fontSize = 12.sp,
+                            color = GateColors.EmeraldText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(GateColors.EmeraldBg, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            isCleaningCache = true
+                            cacheStatusText = null
+                            scope.launch {
+                                val removed = repository.cleanupSyncedLocalPhotos(forceAllSynced = true)
+                                photoCacheStats = repository.getSyncedLocalPhotoCacheStats()
+                                isCleaningCache = false
+                                cacheStatusText = if (removed > 0) {
+                                    "$removed file foto lokal tersinkron berhasil dibersihkan."
+                                } else {
+                                    "Tidak ada cache foto tersinkron yang perlu dibersihkan."
+                                }
+                            }
+                        },
+                        enabled = !isCleaningCache && (photoCacheStats?.fileCount ?: 0) > 0,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (isCleaningCache) "Membersihkan..." else "Bersihkan Cache Foto Tersinkron",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
                     }
                 }
             }

@@ -200,4 +200,23 @@ class ShiftScanGuardTest {
         assertTrue(decision.canScan)
         assertEquals(ShiftScanReason.FAIL_OPEN_SCHEDULE_EMPTY, decision.reason)
     }
+
+    @Test
+    fun guestRole_isAlwaysBlockedReadOnly() {
+        val decisionOffline = ShiftScanGuard.evaluate(
+            session = sampleSession("Tamu", role = "guest", authenticated = false),
+            jadwal = null,
+            nowMillis = wibMillis(2026, 12, 31, 14, 0)
+        )
+        assertFalse(decisionOffline.canScan)
+        assertEquals(ShiftScanReason.GUEST_READ_ONLY, decisionOffline.reason)
+
+        val decisionOnline = ShiftScanGuard.evaluate(
+            session = sampleSession("Tamu", role = "guest", authenticated = true),
+            jadwal = sampleJadwal("Tamu", role = "guest", matched = false, allWeek = dec30And31Entries),
+            nowMillis = wibMillis(2026, 12, 31, 19, 45)
+        )
+        assertFalse(decisionOnline.canScan)
+        assertEquals(ShiftScanReason.GUEST_READ_ONLY, decisionOnline.reason)
+    }
 }

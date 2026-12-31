@@ -16,6 +16,7 @@ import com.containergate.ocr.data.remote.LoginResult
 import com.containergate.ocr.data.remote.PocketBaseRealtimeClient
 import com.containergate.ocr.data.remote.RealtimeStatus
 import com.containergate.ocr.data.remote.SyncApiService
+import com.containergate.ocr.data.remote.UnauthorizedSessionException
 import com.containergate.ocr.media.PrivatePhotoStorage
 import com.containergate.ocr.worker.TransactionSyncWorker
 import kotlinx.coroutines.CoroutineScope
@@ -24,15 +25,24 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+data class LocalPhotoCacheStats(
+    val fileCount: Int,
+    val totalBytes: Long
+)
 
 data class ContainerDraft(
     val clientItemId: String = UUID.randomUUID().toString(),
@@ -57,7 +67,9 @@ class GateRepository(
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pullMutex = Mutex()
+    private val refreshMutex = Mutex()
     private var debouncedPullJob: Job? = null
+    private val _sessionExpired = MutableStateFlow(false)
 
     private val realtimeClient = PocketBaseRealtimeClient(
         onConnected = { schedulePull(delayMs = 50L) },
@@ -66,6 +78,7 @@ class GateRepository(
 
     val sessionFlow: StateFlow<UserSessionState> = sessionPreferences.session
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeClient.status
+    val sessionExpiredFlow: StateFlow<Boolean> = _sessionExpired.asStateFlow()
 
     fun startRealtime() {
         val session = sessionPreferences.getCurrent()
@@ -124,7 +137,8 @@ class GateRepository(
                     remoteRecordId = rTx.remoteId,
                     lastSyncError = null,
                     rawOcrPlate = rTx.rawOcrPlate,
-                    isSharedToWa = rTx.isSharedToWa
+                    isSharedToWa = rTx.isSharedToWa,
+                    updatedBy = rTx.updatedBy
                 )
                 val itemEntities = rTx.containers.map { rItem ->
                     ContainerItemEntity(
@@ -352,11 +366,139 @@ class GateRepository(
                 officerName = login.name,
                 userRole = login.role
             )
+            sessionPreferences.setLastAuthRefreshMillis(System.currentTimeMillis())
+            _sessionExpired.value = false
             dao.updateActiveShiftOfficerName(login.name)
-            triggerSyncNow()
+            if (!login.role.equals("guest", ignoreCase = true)) {
+                triggerSyncNow()
+            }
             startRealtime()
         }
         return result
+    }
+
+    /**
+     * Silently extends the PocketBase auth token (sliding 30-day session) when active.
+     * Only flags sessionExpired on genuine HTTP 401 (never when offline).
+     */
+    suspend fun refreshSessionIfNeeded(force: Boolean = false): Result<Boolean> = refreshMutex.withLock {
+        val session = sessionPreferences.getCurrent()
+        if (!session.isAuthenticated || session.normalizedServerUrl.isBlank()) {
+            _sessionExpired.value = false
+            return Result.success(false)
+        }
+        val now = System.currentTimeMillis()
+        val last = sessionPreferences.getLastAuthRefreshMillis()
+        if (!force && last > 0L && now - last < AUTH_REFRESH_INTERVAL_MS) {
+            return Result.success(false)
+        }
+        val res = syncApiService.refreshAuthToken(session.normalizedServerUrl, session.authToken)
+        res.fold(
+            onSuccess = { refreshed ->
+                val tokenChanged = refreshed.token != session.authToken
+                sessionPreferences.saveLoginSession(
+                    serverUrl = session.normalizedServerUrl,
+                    authToken = refreshed.token,
+                    userEmail = refreshed.email.ifBlank { session.userEmail },
+                    officerName = refreshed.name.ifBlank { session.officerName },
+                    userRole = refreshed.role.ifBlank { session.userRole }
+                )
+                sessionPreferences.setLastAuthRefreshMillis(System.currentTimeMillis())
+                _sessionExpired.value = false
+                if (tokenChanged) {
+                    startRealtime()
+                }
+                Result.success(true)
+            },
+            onFailure = { err ->
+                if (err is UnauthorizedSessionException) {
+                    _sessionExpired.value = true
+                }
+                Result.failure(err)
+            }
+        )
+    }
+
+    suspend fun getSyncedLocalPhotoCacheStats(): LocalPhotoCacheStats = withContext(Dispatchers.IO) {
+        val synced = dao.getAllSyncedTransactions()
+        val seenPaths = HashSet<String>()
+        var count = 0
+        var totalBytes = 0L
+
+        fun inspect(path: String) {
+            if (path.isBlank() || SyncApiService.isRemotePhotoUrl(path)) return
+            if (!seenPaths.add(path)) return
+            val f = File(path)
+            if (f.exists() && f.isFile) {
+                count++
+                totalBytes += f.length()
+            }
+        }
+
+        for (txWith in synced) {
+            inspect(txWith.transaction.truckPhotoPath)
+            for (c in txWith.containers) {
+                inspect(c.containerPhotoPath)
+            }
+        }
+        LocalPhotoCacheStats(fileCount = count, totalBytes = totalBytes)
+    }
+
+    /**
+     * Deletes local photo files ONLY for transactions already SYNCED to the server.
+     * Never deletes photos for PENDING/FAILED offline records.
+     */
+    suspend fun cleanupSyncedLocalPhotos(
+        retentionDays: Int = DEFAULT_PHOTO_RETENTION_DAYS,
+        forceAllSynced: Boolean = false
+    ): Int = withContext(Dispatchers.IO) {
+        val targets = if (forceAllSynced) {
+            dao.getAllSyncedTransactions()
+        } else {
+            val cutoff = System.currentTimeMillis() - retentionDays.toLong() * 24L * 3600L * 1000L
+            dao.getSyncedTransactionsOlderThan(cutoff)
+        }
+
+        var deletedCount = 0
+        for (txWith in targets) {
+            val tx = txWith.transaction
+            if (tx.syncStatus != SyncStatus.SYNCED || tx.remoteRecordId.isNullOrBlank()) continue
+
+            val truckPath = tx.truckPhotoPath
+            if (truckPath.isNotBlank() && !SyncApiService.isRemotePhotoUrl(truckPath)) {
+                val f = File(truckPath)
+                if (f.exists() && f.delete()) {
+                    deletedCount++
+                }
+                dao.updateTransactionPhotoPath(tx.id, "")
+            }
+
+            for (c in txWith.containers) {
+                val cPath = c.containerPhotoPath
+                if (cPath.isNotBlank() && !SyncApiService.isRemotePhotoUrl(cPath)) {
+                    val f = File(cPath)
+                    if (f.exists() && f.delete()) {
+                        deletedCount++
+                    }
+                    dao.updateContainerPhotoPath(c.id, "")
+                }
+            }
+        }
+
+        if (deletedCount > 0 && sessionPreferences.getCurrent().isAuthenticated) {
+            schedulePull(delayMs = 100L)
+        }
+        deletedCount
+    }
+
+    suspend fun runDailyPhotoCleanupIfNeeded() {
+        val now = System.currentTimeMillis()
+        val last = sessionPreferences.getLastPhotoCleanupMillis()
+        if (last > 0L && now - last < 24L * 3600L * 1000L) return
+        sessionPreferences.setLastPhotoCleanupMillis(now)
+        runCatching {
+            cleanupSyncedLocalPhotos(retentionDays = DEFAULT_PHOTO_RETENTION_DAYS, forceAllSynced = false)
+        }
     }
 
     suspend fun updateAccountCredentials(
@@ -444,16 +586,20 @@ class GateRepository(
 
     fun logout() {
         stopRealtime()
+        _sessionExpired.value = false
         sessionPreferences.logout()
     }
 
     fun triggerSyncNow() {
-        if (sessionPreferences.getCurrent().isAuthenticated) {
+        val session = sessionPreferences.getCurrent()
+        if (session.isAuthenticated && !session.isGuest) {
             TransactionSyncWorker.enqueue(context)
         }
     }
 
     companion object {
+        private const val AUTH_REFRESH_INTERVAL_MS = 6L * 3600L * 1000L
+        const val DEFAULT_PHOTO_RETENTION_DAYS = 30
         fun todayDateString(): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         }

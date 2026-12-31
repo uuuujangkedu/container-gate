@@ -88,6 +88,8 @@ data class RemoteContainerItem(
     val rawOcrIso: String?
 )
 
+class UnauthorizedSessionException(message: String) : IllegalStateException(message)
+
 data class RemoteGateTransaction(
     val remoteId: String,
     val clientTxId: String,
@@ -102,6 +104,7 @@ data class RemoteGateTransaction(
     val truckPhotoUrl: String,
     val rawOcrPlate: String?,
     val isSharedToWa: Boolean = false,
+    val updatedBy: String? = null,
     val containers: List<RemoteContainerItem>
 )
 
@@ -143,6 +146,44 @@ class SyncApiService {
                     token = token,
                     email = record.optString("email", email.trim()),
                     name = record.optString("name", "").ifBlank { email.substringBefore("@") },
+                    role = record.optString("role", "officer").ifBlank { "officer" }
+                )
+            }
+        }
+    }
+
+    suspend fun refreshAuthToken(
+        serverUrl: String,
+        authToken: String
+    ): Result<LoginResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = serverUrl.trim().trimEnd('/')
+            val request = Request.Builder()
+                .url("$baseUrl/api/collections/users/auth-refresh")
+                .header("Authorization", authToken)
+                .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw UnauthorizedSessionException(
+                        parsePocketBaseError(bodyStr, "Sesi login berakhir. Silakan masuk ulang.")
+                    )
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        parsePocketBaseError(bodyStr, "Gagal memperbarui sesi (HTTP ${response.code})")
+                    )
+                }
+                val json = JSONObject(bodyStr)
+                val token = json.getString("token")
+                val record = json.getJSONObject("record")
+                val recEmail = record.optString("email", "")
+                LoginResult(
+                    token = token,
+                    email = recEmail,
+                    name = record.optString("name", "").ifBlank { recEmail.substringBefore("@") },
                     role = record.optString("role", "officer").ifBlank { "officer" }
                 )
             }
@@ -442,6 +483,7 @@ class SyncApiService {
                     truckPhotoUrl = truckPhotoUrl,
                     rawOcrPlate = obj.optString("raw_ocr_plate", "").trim().ifBlank { null },
                     isSharedToWa = obj.optBoolean("is_shared_to_wa", false),
+                    updatedBy = obj.optString("updated_by", "").trim().ifBlank { null },
                     containers = emptyList()
                 )
             }
