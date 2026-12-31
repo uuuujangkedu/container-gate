@@ -32,6 +32,29 @@ data class LoginResult(
     val role: String
 )
 
+data class JadwalEntry(
+    val tanggal: String,
+    val nama: String,
+    val status: String,
+    val shiftType: String,
+    val label: String,
+    val jam: String
+)
+
+data class JadwalShiftResponse(
+    val source: String,
+    val weekOffset: Int,
+    val weekStart: String,
+    val weekEnd: String,
+    val today: String,
+    val activeShiftDate: String,
+    val matchedName: String,
+    val todayEntry: JadwalEntry?,
+    val activeEntry: JadwalEntry?,
+    val myWeek: List<JadwalEntry>,
+    val allWeek: List<JadwalEntry>
+)
+
 data class RemoteContainerItem(
     val remoteId: String,
     val clientItemId: String,
@@ -426,6 +449,79 @@ class SyncApiService {
                     ?.sortedBy { it.sequenceOrder }
                     .orEmpty()
                 tx.copy(containers = items)
+            }
+        }
+    }
+
+    suspend fun fetchJadwalShift(
+        serverUrl: String,
+        authToken: String,
+        weekOffset: Int = 0,
+        officerName: String = "",
+        forceRefresh: Boolean = false
+    ): Result<JadwalShiftResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = serverUrl.trim().trimEnd('/')
+            val params = buildList {
+                add("geser=${weekOffset.coerceIn(-4, 4)}")
+                if (officerName.isNotBlank()) {
+                    add("nama=${URLEncoder.encode(officerName.trim(), "UTF-8")}")
+                }
+                if (forceRefresh) {
+                    add("refresh=1")
+                }
+            }.joinToString("&")
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/jadwal-shift?$params")
+                .header("Authorization", authToken)
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        parsePocketBaseError(body, "Gagal memuat jadwal shift (HTTP ${response.code})")
+                    )
+                }
+                val json = JSONObject(body)
+                fun parseEntry(obj: JSONObject?): JadwalEntry? {
+                    if (obj == null) return null
+                    val tanggal = obj.optString("tanggal", "").trim()
+                    if (tanggal.isBlank()) return null
+                    return JadwalEntry(
+                        tanggal = tanggal,
+                        nama = obj.optString("nama", "").trim(),
+                        status = obj.optString("status", "off").trim().lowercase(),
+                        shiftType = obj.optString("shiftType", "OFF").trim().uppercase(),
+                        label = obj.optString("label", "OFF / Libur").trim(),
+                        jam = obj.optString("jam", "-").trim()
+                    )
+                }
+
+                fun parseList(arrName: String): List<JadwalEntry> {
+                    val arr = json.optJSONArray(arrName) ?: return emptyList()
+                    return buildList {
+                        for (i in 0 until arr.length()) {
+                            parseEntry(arr.optJSONObject(i))?.let { add(it) }
+                        }
+                    }
+                }
+
+                JadwalShiftResponse(
+                    source = json.optString("source", "jadwalbsi.rilah.site"),
+                    weekOffset = json.optInt("weekOffset", weekOffset),
+                    weekStart = json.optString("weekStart", ""),
+                    weekEnd = json.optString("weekEnd", ""),
+                    today = json.optString("today", ""),
+                    activeShiftDate = json.optString("activeShiftDate", ""),
+                    matchedName = json.optString("matchedName", officerName.ifBlank { "Rizki" }),
+                    todayEntry = parseEntry(json.optJSONObject("todayEntry")),
+                    activeEntry = parseEntry(json.optJSONObject("activeEntry")),
+                    myWeek = parseList("myWeek"),
+                    allWeek = parseList("allWeek")
+                )
             }
         }
     }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -94,6 +95,7 @@ import com.containergate.ocr.data.local.ShiftType
 import com.containergate.ocr.data.local.SyncStatus
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.local.UserSessionState
+import com.containergate.ocr.data.remote.JadwalShiftResponse
 import com.containergate.ocr.data.remote.RealtimeStatus
 import com.containergate.ocr.data.remote.SyncApiService
 import com.containergate.ocr.data.repository.GateRepository
@@ -143,6 +145,21 @@ fun DashboardScreen(
     var updateProgress by remember { mutableFloatStateOf(0f) }
     var downloadedUpdateApk by remember { mutableStateOf<File?>(null) }
     var lastUpdateCheckMillis by remember { mutableLongStateOf(0L) }
+    var jadwalInfo by remember { mutableStateOf<JadwalShiftResponse?>(null) }
+    var showJadwalDialog by remember { mutableStateOf(false) }
+
+    fun refreshJadwal(forceRefresh: Boolean = false) {
+        if (!session.isAuthenticated) {
+            jadwalInfo = null
+            return
+        }
+        scope.launch {
+            repository.fetchJadwalShift(weekOffset = 0, forceRefresh = forceRefresh).onSuccess { data ->
+                jadwalInfo = data
+                repository.autoAlignShiftFromJadwal(data)
+            }
+        }
+    }
 
     fun refreshUpdateBanner(force: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -165,6 +182,7 @@ fun DashboardScreen(
     LaunchedEffect(Unit) {
         repository.ensureActiveShift()
         refreshUpdateBanner(force = true)
+        refreshJadwal(forceRefresh = false)
     }
 
     // Lifecycle-aware PocketBase SSE Realtime + live update check on foreground resume
@@ -176,6 +194,7 @@ fun DashboardScreen(
                         repository.startRealtime()
                         repository.triggerSyncNow()
                         repository.schedulePull(delayMs = 50L)
+                        refreshJadwal(forceRefresh = false)
                     } else {
                         repository.stopRealtime()
                     }
@@ -365,6 +384,16 @@ fun DashboardScreen(
                         }
                     },
                     actions = {
+                        if (session.isAuthenticated) {
+                            IconButton(onClick = { showJadwalDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarMonth,
+                                    contentDescription = "Lihat jadwal shift dari jadwalbsi.rilah.site",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
                         if (transactions.isNotEmpty()) {
                             IconButton(
                                 onClick = {
@@ -394,6 +423,7 @@ fun DashboardScreen(
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }
                                     refreshUpdateBanner(force = true)
+                                    refreshJadwal(forceRefresh = true)
                                 } else {
                                     Toast.makeText(context, "Mode offline aktif. Masuk di Pengaturan untuk sinkronisasi.", Toast.LENGTH_SHORT).show()
                                 }
@@ -628,6 +658,28 @@ fun DashboardScreen(
                 }
             }
 
+            val currentJadwal = jadwalInfo
+            if (currentJadwal != null) {
+                item {
+                    JadwalSummaryCard(
+                        jadwal = currentJadwal,
+                        activeShift = activeShift,
+                        onApplyShift = { date, type ->
+                            scope.launch {
+                                val officer = session.officerName.ifBlank { activeShift?.officerName ?: currentJadwal.matchedName }
+                                repository.switchShift(date, type, officer)
+                                Toast.makeText(
+                                    context,
+                                    "Shift disesuaikan ke ${GateRepository.shiftLabel(type)} ($date).",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onOpenDialog = { showJadwalDialog = true }
+                    )
+                }
+            }
+
             item {
                 ShiftSummaryCard(
                     transactions = filteredTransactions,
@@ -716,6 +768,33 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    if (showJadwalDialog) {
+        JadwalShiftDialog(
+            initialJadwal = jadwalInfo,
+            activeShift = activeShift,
+            onFetchWeek = { offset, force ->
+                repository.fetchJadwalShift(weekOffset = offset, forceRefresh = force).also { res ->
+                    if (offset == 0) {
+                        res.onSuccess { jadwalInfo = it }
+                    }
+                }
+            },
+            onSelectShift = { date, type ->
+                scope.launch {
+                    val officer = session.officerName.ifBlank { activeShift?.officerName ?: jadwalInfo?.matchedName ?: "rizki" }
+                    repository.switchShift(date, type, officer)
+                    showJadwalDialog = false
+                    Toast.makeText(
+                        context,
+                        "Membuka shift ${GateRepository.shiftLabel(type)} ($date).",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onDismiss = { showJadwalDialog = false }
+        )
     }
 
     if (showShiftDialog && activeShift != null) {

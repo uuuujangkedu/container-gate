@@ -11,6 +11,7 @@ import com.containergate.ocr.data.local.ShiftType
 import com.containergate.ocr.data.local.SyncStatus
 import com.containergate.ocr.data.local.TransactionWithContainers
 import com.containergate.ocr.data.local.UserSessionState
+import com.containergate.ocr.data.remote.JadwalShiftResponse
 import com.containergate.ocr.data.remote.LoginResult
 import com.containergate.ocr.data.remote.PocketBaseRealtimeClient
 import com.containergate.ocr.data.remote.RealtimeStatus
@@ -352,6 +353,46 @@ class GateRepository(
         stopRealtime()
         sessionPreferences.enableOfflineMode(cleanName, serverUrl)
         dao.updateActiveShiftOfficerName(cleanName)
+    }
+
+    suspend fun fetchJadwalShift(
+        weekOffset: Int = 0,
+        forceRefresh: Boolean = false
+    ): Result<JadwalShiftResponse> {
+        val session = sessionPreferences.getCurrent()
+        if (!session.isAuthenticated || session.normalizedServerUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Masuk akun terlebih dahulu untuk melihat jadwal."))
+        }
+        return syncApiService.fetchJadwalShift(
+            serverUrl = session.normalizedServerUrl,
+            authToken = session.authToken,
+            weekOffset = weekOffset,
+            officerName = session.officerName,
+            forceRefresh = forceRefresh
+        )
+    }
+
+    /**
+     * Auto-aligns the active shift to match the officer's official schedule on jadwalbsi.rilah.site
+     * only when the currently active shift is on today's date and has no local records yet
+     * (never hijacks a historical shift the officer intentionally opened).
+     */
+    suspend fun autoAlignShiftFromJadwal(jadwal: JadwalShiftResponse): Boolean {
+        val entry = jadwal.activeEntry ?: jadwal.todayEntry ?: return false
+        if (entry.shiftType != ShiftType.PAGI && entry.shiftType != ShiftType.MALAM) return false
+
+        val current = ensureActiveShift()
+        val isOnCurrentOperationalDay = current.shiftDate == jadwal.activeShiftDate ||
+            current.shiftDate == jadwal.today
+        if (!isOnCurrentOperationalDay) return false
+        if (current.shiftDate == entry.tanggal && current.shiftType == entry.shiftType) return false
+
+        val currentCount = dao.getTransactionsWithContainersByShift(current.id).size
+        if (currentCount > 0) return false
+
+        val officer = sessionPreferences.getCurrent().officerName.ifBlank { current.officerName }
+        switchShift(entry.tanggal, entry.shiftType, officer)
+        return true
     }
 
     fun logout() {

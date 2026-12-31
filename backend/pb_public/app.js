@@ -18,6 +18,12 @@
     reloadTimer: null,
     deferredInstallPrompt: null,
     pendingDeleteTxId: null,
+    jadwal: {
+      data: null,
+      weekOffset: 0,
+      showAll: false,
+      loading: false,
+    },
   };
 
   // DOM References
@@ -37,6 +43,8 @@
     installAppLoginBtn: document.getElementById('installAppLoginBtn'),
     soundToggleBtn: document.getElementById('soundToggleBtn'),
     soundIcon: document.getElementById('soundIcon'),
+    jadwalBtn: document.getElementById('jadwalBtn'),
+    jadwalBtnText: document.getElementById('jadwalBtnText'),
     refreshBtn: document.getElementById('refreshBtn'),
     exportCsvBtn: document.getElementById('exportCsvBtn'),
     userNameDisplay: document.getElementById('userNameDisplay'),
@@ -110,6 +118,16 @@
     exportCloseBtn: document.getElementById('exportCloseBtn'),
     exportCancelBtn: document.getElementById('exportCancelBtn'),
     exportConfirmBtn: document.getElementById('exportConfirmBtn'),
+
+    jadwalModal: document.getElementById('jadwalModal'),
+    jadwalModalTitle: document.getElementById('jadwalModalTitle'),
+    jadwalCloseBtn: document.getElementById('jadwalCloseBtn'),
+    jadwalPrevBtn: document.getElementById('jadwalPrevBtn'),
+    jadwalResetWeekBtn: document.getElementById('jadwalResetWeekBtn'),
+    jadwalNextBtn: document.getElementById('jadwalNextBtn'),
+    jadwalTabMine: document.getElementById('jadwalTabMine'),
+    jadwalTabAll: document.getElementById('jadwalTabAll'),
+    jadwalBody: document.getElementById('jadwalBody'),
 
     toastBanner: document.getElementById('toastBanner'),
   };
@@ -1130,6 +1148,171 @@
     showToast(`CSV diunduh: ${filename}`);
   }
 
+  function formatShortDateId(ymd) {
+    if (!ymd) return '-';
+    const parts = String(ymd).split('-').map(Number);
+    if (parts.length !== 3) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]}`;
+  }
+
+  function renderJadwalBadgeHtml(shiftType) {
+    if (shiftType === 'PAGI') {
+      return '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono text-xs font-bold">PAGI 08-20</span>';
+    }
+    if (shiftType === 'MALAM') {
+      return '<span class="px-2 py-0.5 rounded bg-blue-100 text-harbor-900 font-mono text-xs font-bold">MALAM 20-08</span>';
+    }
+    return '<span class="px-2 py-0.5 rounded bg-slate-200 text-slate-600 font-mono text-xs font-bold">OFF / Libur</span>';
+  }
+
+  async function fetchJadwalShift(weekOffset = 0, forceRefresh = false) {
+    if (!pb.authStore.isValid) return null;
+    const params = new URLSearchParams({ geser: String(weekOffset) });
+    if (forceRefresh) params.set('refresh', '1');
+    const res = await fetch(`${window.location.origin}/api/jadwal-shift?${params.toString()}`, {
+      headers: { Authorization: pb.authStore.token },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || `Gagal memuat jadwal (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  function updateJadwalHeaderButton(data) {
+    if (!el.jadwalBtnText || !data) return;
+    const entry = data.activeEntry || data.todayEntry;
+    const name = data.matchedName || 'Rizki';
+    if (entry) {
+      el.jadwalBtnText.textContent = `Jadwal ${name}: ${entry.shiftType}`;
+    } else {
+      el.jadwalBtnText.textContent = `Jadwal ${name}`;
+    }
+  }
+
+  function renderJadwalModalBody() {
+    if (!el.jadwalBody) return;
+    const data = state.jadwal.data;
+    if (!data) {
+      el.jadwalBody.innerHTML = '<p class="text-xs text-slate-500 text-center py-6">Memuat jadwal shift...</p>';
+      return;
+    }
+
+    const name = data.matchedName || 'Rizki';
+    if (el.jadwalModalTitle) el.jadwalModalTitle.textContent = `Jadwal Shift ${name}`;
+    if (el.jadwalTabMine) el.jadwalTabMine.textContent = name;
+    if (el.jadwalResetWeekBtn) {
+      el.jadwalResetWeekBtn.textContent = (data.weekStart && data.weekEnd)
+        ? `${formatShortDateId(data.weekStart).replace(/^[^,]+,\s*/, '')} - ${formatShortDateId(data.weekEnd).replace(/^[^,]+,\s*/, '')}`
+        : 'Minggu Ini';
+    }
+
+    if (el.jadwalTabMine && el.jadwalTabAll) {
+      const mineActive = !state.jadwal.showAll;
+      el.jadwalTabMine.className = mineActive
+        ? 'min-h-[34px] px-3 py-1 text-xs font-bold bg-harbor-900 text-white'
+        : 'min-h-[34px] px-3 py-1 text-xs font-semibold bg-white text-slate-700 hover:bg-slate-100';
+      el.jadwalTabAll.className = !mineActive
+        ? 'min-h-[34px] px-3 py-1 text-xs font-bold bg-harbor-900 text-white'
+        : 'min-h-[34px] px-3 py-1 text-xs font-semibold bg-white text-slate-700 hover:bg-slate-100';
+    }
+
+    if (!state.jadwal.showAll) {
+      const list = Array.isArray(data.myWeek) ? data.myWeek : [];
+      if (!list.length) {
+        el.jadwalBody.innerHTML = `<p class="text-xs text-slate-500 text-center py-6">Belum ada jadwal untuk ${escapeHtml(name)} pada minggu ini.</p>`;
+        return;
+      }
+      const rowsHtml = list.map((item) => {
+        const isToday = item.tanggal === data.today;
+        const canFilter = item.shiftType === 'PAGI' || item.shiftType === 'MALAM';
+        const borderClass = isToday ? 'border-cargo-600 bg-orange-50/50' : 'border-slate-200 bg-white';
+        const actionAttr = canFilter
+          ? `data-jadwal-filter-date="${escapeHtml(item.tanggal)}" data-jadwal-filter-shift="${escapeHtml(item.shiftType)}"`
+          : '';
+        const clickableClass = canFilter ? 'cursor-pointer hover:border-harbor-900 transition-colors' : '';
+        return `
+          <div ${actionAttr} class="rounded-lg border ${borderClass} ${clickableClass} px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-bold text-slate-900">${escapeHtml(formatShortDateId(item.tanggal))}</span>
+                ${isToday ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Hari ini</span>' : ''}
+              </div>
+              <div class="text-[11px] font-mono text-slate-500">${escapeHtml(item.tanggal)}</div>
+            </div>
+            ${renderJadwalBadgeHtml(item.shiftType)}
+          </div>
+        `;
+      }).join('');
+      el.jadwalBody.innerHTML = `<p class="text-[11px] text-slate-500 pb-1">Klik baris PAGI atau MALAM untuk memfilter tabel transaksi ke shift tersebut.</p>${rowsHtml}`;
+      return;
+    }
+
+    const all = Array.isArray(data.allWeek) ? data.allWeek : [];
+    const grouped = new Map();
+    all.forEach((item) => {
+      if (!grouped.has(item.tanggal)) grouped.set(item.tanggal, []);
+      grouped.get(item.tanggal).push(item);
+    });
+    const dates = Array.from(grouped.keys()).sort();
+    if (!dates.length) {
+      el.jadwalBody.innerHTML = '<p class="text-xs text-slate-500 text-center py-6">Belum ada data jadwal minggu ini.</p>';
+      return;
+    }
+    el.jadwalBody.innerHTML = dates.map((tgl) => {
+      const items = grouped.get(tgl) || [];
+      const isToday = tgl === data.today;
+      const pagi = items.filter((i) => i.shiftType === 'PAGI').map((i) => i.nama);
+      const malam = items.filter((i) => i.shiftType === 'MALAM').map((i) => i.nama);
+      return `
+        <div class="rounded-lg border ${isToday ? 'border-cargo-600 bg-orange-50/50' : 'border-slate-200 bg-white'} px-3.5 py-2.5 space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold text-slate-900">${escapeHtml(formatShortDateId(tgl))}</span>
+            ${isToday ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Hari ini</span>' : ''}
+          </div>
+          <div class="text-xs text-emerald-700"><span class="font-semibold">Pagi:</span> ${escapeHtml(pagi.join(', ') || '-')}</div>
+          <div class="text-xs text-harbor-900"><span class="font-semibold">Malam:</span> ${escapeHtml(malam.join(', ') || '-')}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function loadJadwalForModal(weekOffset = 0, forceRefresh = false) {
+    state.jadwal.weekOffset = Math.max(-4, Math.min(4, weekOffset));
+    state.jadwal.loading = true;
+    if (el.jadwalBody) {
+      el.jadwalBody.innerHTML = '<p class="text-xs text-slate-500 text-center py-6">Memuat jadwal shift...</p>';
+    }
+    try {
+      const data = await fetchJadwalShift(state.jadwal.weekOffset, forceRefresh);
+      state.jadwal.data = data;
+      if (state.jadwal.weekOffset === 0) updateJadwalHeaderButton(data);
+      renderJadwalModalBody();
+    } catch (err) {
+      if (el.jadwalBody) {
+        el.jadwalBody.innerHTML = `<div class="text-center py-5 space-y-2"><p class="text-xs text-red-600">${escapeHtml(err.message || 'Gagal memuat jadwal.')}</p><button id="jadwalRetryBtn" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100">Coba Lagi</button></div>`;
+        const retry = document.getElementById('jadwalRetryBtn');
+        if (retry) retry.addEventListener('click', () => loadJadwalForModal(state.jadwal.weekOffset, true));
+      }
+    } finally {
+      state.jadwal.loading = false;
+    }
+  }
+
+  function openJadwalModal() {
+    if (!el.jadwalModal) return;
+    el.jadwalModal.classList.remove('hidden');
+    loadJadwalForModal(state.jadwal.weekOffset, false);
+  }
+
+  function closeJadwalModal() {
+    if (!el.jadwalModal) return;
+    el.jadwalModal.classList.add('hidden');
+  }
+
   function showBoardView() {
     const model = pb.authStore.record;
     el.userNameDisplay.textContent = model?.name || model?.email || 'Planner';
@@ -1139,6 +1322,14 @@
     updateSoundButtonUI();
     loadAllData();
     startRealtimeSubscriptions();
+    fetchJadwalShift(0, false)
+      .then((data) => {
+        if (data) {
+          state.jadwal.data = data;
+          updateJadwalHeaderButton(data);
+        }
+      })
+      .catch(() => {});
   }
 
   function showLoginView() {
@@ -1370,12 +1561,49 @@
     if (e.target === el.deleteModal) closeDeleteModal();
   });
 
+  if (el.jadwalBtn) el.jadwalBtn.addEventListener('click', openJadwalModal);
+  if (el.jadwalCloseBtn) el.jadwalCloseBtn.addEventListener('click', closeJadwalModal);
+  if (el.jadwalModal) {
+    el.jadwalModal.addEventListener('click', (e) => {
+      if (e.target === el.jadwalModal) closeJadwalModal();
+    });
+  }
+  if (el.jadwalPrevBtn) el.jadwalPrevBtn.addEventListener('click', () => loadJadwalForModal(state.jadwal.weekOffset - 1, false));
+  if (el.jadwalNextBtn) el.jadwalNextBtn.addEventListener('click', () => loadJadwalForModal(state.jadwal.weekOffset + 1, false));
+  if (el.jadwalResetWeekBtn) el.jadwalResetWeekBtn.addEventListener('click', () => loadJadwalForModal(0, true));
+  if (el.jadwalTabMine) {
+    el.jadwalTabMine.addEventListener('click', () => {
+      state.jadwal.showAll = false;
+      renderJadwalModalBody();
+    });
+  }
+  if (el.jadwalTabAll) {
+    el.jadwalTabAll.addEventListener('click', () => {
+      state.jadwal.showAll = true;
+      renderJadwalModalBody();
+    });
+  }
+  if (el.jadwalBody) {
+    el.jadwalBody.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-jadwal-filter-date]');
+      if (!row) return;
+      const date = row.getAttribute('data-jadwal-filter-date');
+      const shift = row.getAttribute('data-jadwal-filter-shift');
+      if (date) el.filterDate.value = date;
+      if (shift) el.filterShift.value = shift;
+      closeJadwalModal();
+      renderBoard();
+      showToast(`Filter diarahkan ke ${shift} (${date}).`);
+    });
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!el.lightboxModal.classList.contains('hidden')) closeLightbox();
       if (!el.deleteModal.classList.contains('hidden')) closeDeleteModal();
       if (el.accountModal && !el.accountModal.classList.contains('hidden')) closeAccountModal();
       if (el.exportModal && !el.exportModal.classList.contains('hidden')) closeExportModal();
+      if (el.jadwalModal && !el.jadwalModal.classList.contains('hidden')) closeJadwalModal();
     }
   });
 

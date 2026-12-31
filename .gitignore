@@ -5,8 +5,10 @@ Thumbs.db
 *.iml
 .vscode/
 
-# PocketBase runtime data (SQLite DB + uploaded photos)
+# PocketBase runtime data (SQLite DB + uploaded photos) & env secrets
 backend/pb_data/
+backend/.env
+.env
 
 # Android / Gradle build outputs & local SDK paths
 android-app/local.properties

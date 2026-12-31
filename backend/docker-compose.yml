@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     environment:
       - TZ=Asia/Jakarta
+      - JADWALBSI_SUPABASE_URL=${JADWALBSI_SUPABASE_URL:-https://qkkydaweeginfmyjfooj.supabase.co}
+      - JADWALBSI_SUPABASE_KEY=${JADWALBSI_SUPABASE_KEY:-}
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
