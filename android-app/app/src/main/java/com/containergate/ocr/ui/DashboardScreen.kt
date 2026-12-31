@@ -53,6 +53,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +62,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -358,6 +360,7 @@ fun DashboardScreen(
     Scaffold(
         containerColor = GateColors.PaperBg,
         contentWindowInsets = WindowInsets.safeDrawing,
+        floatingActionButtonPosition = FabPosition.Center,
         topBar = {
             if (isSelectionMode) {
                 TopAppBar(
@@ -554,6 +557,7 @@ fun DashboardScreen(
                             selectedTxIds = emptySet()
                         }
                     },
+                    shape = CircleShape,
                     containerColor = if (selectedTxIds.isNotEmpty()) GateColors.EmeraldText else GateColors.InkSecondary,
                     contentColor = Color.White,
                     icon = {
@@ -572,44 +576,20 @@ fun DashboardScreen(
             } else {
                 val isScanLocked = !scanDecision.canScan
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ExtendedFloatingActionButton(
-                        onClick = { handleScanRequest(DirectionType.IN) },
+                    CircularScanButton(
+                        directionLabel = "IN",
+                        isLocked = isScanLocked,
                         containerColor = if (isScanLocked) GateColors.InkSecondary else GateColors.EmeraldText,
-                        contentColor = Color.White,
-                        icon = {
-                            Icon(
-                                imageVector = if (isScanLocked) Icons.Default.Lock else Icons.Default.AddAPhoto,
-                                contentDescription = null
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = "SCAN IN",
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
-                            )
-                        }
+                        onClick = { handleScanRequest(DirectionType.IN) }
                     )
-                    ExtendedFloatingActionButton(
-                        onClick = { handleScanRequest(DirectionType.OUT) },
+                    CircularScanButton(
+                        directionLabel = "OUT",
+                        isLocked = isScanLocked,
                         containerColor = if (isScanLocked) GateColors.InkSecondary else GateColors.CobaltText,
-                        contentColor = Color.White,
-                        icon = {
-                            Icon(
-                                imageVector = if (isScanLocked) Icons.Default.Lock else Icons.Default.AddAPhoto,
-                                contentDescription = null
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = "SCAN OUT",
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
-                            )
-                        }
+                        onClick = { handleScanRequest(DirectionType.OUT) }
                     )
                 }
             }
@@ -619,7 +599,7 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 116.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val update = availableUpdate
@@ -1209,6 +1189,54 @@ fun DashboardScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CircularScanButton(
+    directionLabel: String,
+    isLocked: Boolean,
+    containerColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = Color.White,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.32f)),
+        modifier = Modifier.size(76.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.AddAPhoto,
+                contentDescription = "Scan $directionLabel",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "SCAN",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+                lineHeight = 10.sp,
+                color = Color.White.copy(alpha = 0.88f)
+            )
+            Text(
+                text = directionLabel,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.6.sp,
+                lineHeight = 15.sp,
+                color = Color.White
+            )
+        }
     }
 }
 
