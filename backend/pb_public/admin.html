@@ -230,6 +230,7 @@
               <p class="text-xs text-slate-500">Mengelompokkan shift PAGI (08-20) dan MALAM (20-08 lintas tengah malam).</p>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
+              <button id="presetAllBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-harbor-900 bg-harbor-50 hover:bg-slate-200 text-xs font-bold text-harbor-900">Semua Data</button>
               <button id="presetThisMonthBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Bulan Ini</button>
               <button id="presetLastMonthBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">Bulan Lalu</button>
               <button id="preset7DaysBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">7 Hari</button>
@@ -249,6 +250,38 @@
             <div class="flex gap-1.5">
               <button id="exportRecapXlsxBtn" type="button" class="flex-1 min-h-[42px] px-3 py-2 rounded-lg bg-cargo-600 hover:bg-cargo-700 text-xs font-bold text-white">Excel (.xlsx)</button>
               <button id="exportRecapCsvBtn" type="button" class="min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700">CSV</button>
+            </div>
+          </div>
+
+          <!-- Search & Direction/Size Filter inside Admin Recap -->
+          <div class="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+            <div class="sm:col-span-3">
+              <label for="recapDirectionFilter" class="block text-xs font-semibold text-slate-700 mb-1">Filter Arah</label>
+              <select id="recapDirectionFilter" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 bg-white">
+                <option value="ALL">Semua (IN &amp; OUT)</option>
+                <option value="IN">Masuk (IN)</option>
+                <option value="OUT">Keluar (OUT)</option>
+              </select>
+            </div>
+            <div class="sm:col-span-2">
+              <label for="recapSizeFilter" class="block text-xs font-semibold text-slate-700 mb-1">Ukuran</label>
+              <select id="recapSizeFilter" class="w-full min-h-[42px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 bg-white">
+                <option value="ALL">Semua</option>
+                <option value="20'">20'</option>
+                <option value="40'">40'</option>
+              </select>
+            </div>
+            <div class="sm:col-span-7">
+              <label for="recapSearchInput" class="block text-xs font-semibold text-slate-700 mb-1">Cari Nopol / No. Kontainer / ISO / Petugas</label>
+              <div class="flex gap-2">
+                <input
+                  id="recapSearchInput"
+                  type="search"
+                  placeholder="Contoh: B9216UIZ atau EGSU1285244"
+                  class="flex-1 min-h-[42px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400"
+                />
+                <button id="recapResetFilterBtn" type="button" class="min-h-[42px] px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 shrink-0">Reset</button>
+              </div>
             </div>
           </div>
         </section>
@@ -277,7 +310,16 @@
           </div>
         </section>
 
-        <section class="space-y-2.5" aria-label="Rincian Per Shift">
+        <!-- Sub-view Switch: Per Shift vs Daftar Transaksi -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="inline-flex rounded-lg border border-slate-300 bg-white p-1 gap-1">
+            <button id="recapViewShiftsBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-md bg-harbor-900 text-white text-xs font-bold">Ringkasan Per Shift</button>
+            <button id="recapViewRowsBtn" type="button" class="min-h-[36px] px-3 py-1 rounded-md text-slate-700 hover:bg-slate-100 text-xs font-semibold">Daftar Transaksi</button>
+          </div>
+          <div id="recapFilterBadge" class="text-xs text-slate-500"></div>
+        </div>
+
+        <section class="space-y-2.5" aria-label="Hasil Rekap">
           <div id="recapLoadingState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
             Memuat rekap shift...
           </div>
@@ -286,9 +328,10 @@
             <button id="recapRetryBtn" type="button" class="min-h-[40px] px-4 py-2 rounded-lg bg-harbor-900 text-white text-xs font-semibold">Coba Lagi</button>
           </div>
           <div id="recapEmptyState" class="hidden bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-            Belum ada transaksi pada rentang tanggal ini.
+            Tidak ada transaksi yang sesuai filter pada rentang ini.
           </div>
           <div id="recapShiftList" class="space-y-2"></div>
+          <div id="recapRowList" class="hidden space-y-2"></div>
         </section>
       </div>
     </main>

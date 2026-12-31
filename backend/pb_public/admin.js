@@ -9,6 +9,8 @@
     users: [],
     activeTab: 'accounts',
     recap: null,
+    recapAllMode: false,
+    recapView: 'shifts',
     editingUserId: null,
     deletingUser: null,
     deferredInstallPrompt: null,
@@ -37,12 +39,20 @@
 
     recapFrom: document.getElementById('recapFrom'),
     recapTo: document.getElementById('recapTo'),
+    presetAllBtn: document.getElementById('presetAllBtn'),
     presetThisMonthBtn: document.getElementById('presetThisMonthBtn'),
     presetLastMonthBtn: document.getElementById('presetLastMonthBtn'),
     preset7DaysBtn: document.getElementById('preset7DaysBtn'),
     loadRecapBtn: document.getElementById('loadRecapBtn'),
     exportRecapXlsxBtn: document.getElementById('exportRecapXlsxBtn'),
     exportRecapCsvBtn: document.getElementById('exportRecapCsvBtn'),
+    recapDirectionFilter: document.getElementById('recapDirectionFilter'),
+    recapSizeFilter: document.getElementById('recapSizeFilter'),
+    recapSearchInput: document.getElementById('recapSearchInput'),
+    recapResetFilterBtn: document.getElementById('recapResetFilterBtn'),
+    recapViewShiftsBtn: document.getElementById('recapViewShiftsBtn'),
+    recapViewRowsBtn: document.getElementById('recapViewRowsBtn'),
+    recapFilterBadge: document.getElementById('recapFilterBadge'),
     recapTruckBox: document.getElementById('recapTruckBox'),
     recapShiftCount: document.getElementById('recapShiftCount'),
     recapInTotal: document.getElementById('recapInTotal'),
@@ -57,6 +67,7 @@
     recapRetryBtn: document.getElementById('recapRetryBtn'),
     recapEmptyState: document.getElementById('recapEmptyState'),
     recapShiftList: document.getElementById('recapShiftList'),
+    recapRowList: document.getElementById('recapRowList'),
 
     statTotal: document.getElementById('statTotal'),
     statAdmin: document.getElementById('statAdmin'),
@@ -275,6 +286,14 @@
 
   function applyRecapPreset(kind) {
     const now = new Date();
+    if (kind === 'all') {
+      state.recapAllMode = true;
+      el.recapFrom.value = '';
+      el.recapTo.value = '';
+      loadRecap();
+      return;
+    }
+    state.recapAllMode = false;
     if (kind === 'this_month') {
       const start = new Date(now.getFullYear(), now.getMonth(), 1);
       el.recapFrom.value = formatYmd(start);
@@ -292,50 +311,229 @@
     loadRecap();
   }
 
+  function getFilteredRecapRows() {
+    const allRows = Array.isArray(state.recap?.rows) ? state.recap.rows : [];
+    const dir = el.recapDirectionFilter ? el.recapDirectionFilter.value : 'ALL';
+    const size = el.recapSizeFilter ? el.recapSizeFilter.value : 'ALL';
+    const q = el.recapSearchInput ? el.recapSearchInput.value.trim().toLowerCase() : '';
+
+    return allRows.filter((r) => {
+      if (dir !== 'ALL' && r.direction !== dir) return false;
+      if (size !== 'ALL' && r.sizeFeet !== size) return false;
+      if (q) {
+        const hay = [
+          r.licensePlate,
+          r.containerNumber,
+          r.isoCode,
+          r.containerType,
+          r.officerName,
+          r.actualDate,
+          r.displayTime,
+          r.direction,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function computeRecapAggregates(rows) {
+    const truckKeys = new Set();
+    const shiftMap = new Map();
+    const summary = {
+      totalTrucks: 0,
+      totalBoxes: 0,
+      inBoxes: 0,
+      in20: 0,
+      in40: 0,
+      outBoxes: 0,
+      out20: 0,
+      out40: 0,
+      total20: 0,
+      total40: 0,
+      fl: 0,
+      mt: 0,
+    };
+
+    for (const r of rows) {
+      const txKey = `${r.actualDate}|${r.displayTime}|${r.licensePlate}|${r.direction}|${r.capturedAt}`;
+      const isNewTx = !truckKeys.has(txKey);
+      if (isNewTx) {
+        truckKeys.add(txKey);
+        summary.totalTrucks++;
+      }
+
+      const shiftType = String(r.shiftLabel || '').startsWith('PAGI') ? 'PAGI' : 'MALAM';
+      const sKey = `${r.shiftStartDate}|${shiftType}`;
+      if (!shiftMap.has(sKey)) {
+        shiftMap.set(sKey, {
+          shiftStartDate: r.shiftStartDate,
+          shiftType,
+          shiftLabel: r.shiftLabel,
+          txSet: new Set(),
+          trucks: 0,
+          boxes: 0,
+          in20: 0,
+          in40: 0,
+          out20: 0,
+          out40: 0,
+          fl: 0,
+          mt: 0,
+          officersSet: new Set(),
+        });
+      }
+      const b = shiftMap.get(sKey);
+      if (!b.txSet.has(txKey)) {
+        b.txSet.add(txKey);
+        b.trucks++;
+      }
+      if (r.officerName) b.officersSet.add(r.officerName);
+
+      if (r.containerNumber) {
+        summary.totalBoxes++;
+        b.boxes++;
+        const is20 = r.sizeFeet === "20'";
+        const is40 = r.sizeFeet === "40'";
+        if (is20) summary.total20++;
+        if (is40) summary.total40++;
+        if (r.direction === 'IN') {
+          summary.inBoxes++;
+          if (is20) { summary.in20++; b.in20++; }
+          if (is40) { summary.in40++; b.in40++; }
+        } else {
+          summary.outBoxes++;
+          if (is20) { summary.out20++; b.out20++; }
+          if (is40) { summary.out40++; b.out40++; }
+        }
+        if (r.loadStatus === 'FL') { summary.fl++; b.fl++; }
+        if (r.loadStatus === 'MT') { summary.mt++; b.mt++; }
+      }
+    }
+
+    const byShift = Array.from(shiftMap.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([, b]) => ({
+        shiftStartDate: b.shiftStartDate,
+        shiftType: b.shiftType,
+        shiftLabel: b.shiftLabel,
+        trucks: b.trucks,
+        boxes: b.boxes,
+        in20: b.in20,
+        in40: b.in40,
+        out20: b.out20,
+        out40: b.out40,
+        fl: b.fl,
+        mt: b.mt,
+        officers: Array.from(b.officersSet).join(', '),
+      }));
+
+    return { summary, byShift };
+  }
+
+  function setRecapSubView(view) {
+    state.recapView = view;
+    const showShifts = view === 'shifts';
+    el.recapViewShiftsBtn.className = showShifts
+      ? 'min-h-[36px] px-3 py-1 rounded-md bg-harbor-900 text-white text-xs font-bold'
+      : 'min-h-[36px] px-3 py-1 rounded-md text-slate-700 hover:bg-slate-100 text-xs font-semibold';
+    el.recapViewRowsBtn.className = !showShifts
+      ? 'min-h-[36px] px-3 py-1 rounded-md bg-harbor-900 text-white text-xs font-bold'
+      : 'min-h-[36px] px-3 py-1 rounded-md text-slate-700 hover:bg-slate-100 text-xs font-semibold';
+    renderRecap();
+  }
+
   function renderRecap() {
-    const data = state.recap;
-    if (!data) return;
-    const s = data.summary || {};
-    const shifts = Array.isArray(data.byShift) ? data.byShift : [];
+    if (!state.recap) return;
+    const rows = getFilteredRecapRows();
+    const { summary: s, byShift: shifts } = computeRecapAggregates(rows);
 
-    el.recapTruckBox.textContent = `${s.totalTrucks || 0} / ${s.totalBoxes || 0}`;
+    el.recapTruckBox.textContent = `${s.totalTrucks} / ${s.totalBoxes}`;
     el.recapShiftCount.textContent = `${shifts.length} shift tercatat`;
-    el.recapInTotal.textContent = String(s.inBoxes || 0);
-    el.recapInSplit.textContent = `${s.in20 || 0}x20' | ${s.in40 || 0}x40'`;
-    el.recapOutTotal.textContent = String(s.outBoxes || 0);
-    el.recapOutSplit.textContent = `${s.out20 || 0}x20' | ${s.out40 || 0}x40'`;
-    el.recapFlMt.textContent = `${s.fl || 0} / ${s.mt || 0}`;
-    el.recapSizeSplit.textContent = `20': ${s.total20 || 0} | 40': ${s.total40 || 0}`;
+    el.recapInTotal.textContent = String(s.inBoxes);
+    el.recapInSplit.textContent = `${s.in20}x20' | ${s.in40}x40'`;
+    el.recapOutTotal.textContent = String(s.outBoxes);
+    el.recapOutSplit.textContent = `${s.out20}x20' | ${s.out40}x40'`;
+    el.recapFlMt.textContent = `${s.fl} / ${s.mt}`;
+    el.recapSizeSplit.textContent = `20': ${s.total20} | 40': ${s.total40}`;
 
-    if (!shifts.length) {
+    el.recapViewShiftsBtn.textContent = `Ringkasan Per Shift (${shifts.length})`;
+    el.recapViewRowsBtn.textContent = `Daftar Transaksi (${rows.length})`;
+
+    const periodLabel = state.recapAllMode
+      ? 'Semua Data'
+      : `${state.recap.from || '-'} s/d ${state.recap.to || '-'}`;
+    el.recapFilterBadge.textContent = `Periode: ${periodLabel}`;
+
+    if (!rows.length) {
       el.recapEmptyState.classList.remove('hidden');
+      el.recapShiftList.classList.add('hidden');
+      el.recapRowList.classList.add('hidden');
       el.recapShiftList.innerHTML = '';
+      el.recapRowList.innerHTML = '';
       return;
     }
+
     el.recapEmptyState.classList.add('hidden');
-    el.recapShiftList.innerHTML = shifts.map((b) => {
-      const isPagi = b.shiftType === 'PAGI';
-      const badge = isPagi
-        ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 font-mono">PAGI 08-20</span>'
-        : '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-harbor-900 font-mono">MALAM 20-08</span>';
-      return `
-        <article class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="font-mono font-bold text-sm text-slate-900">${escapeHtml(b.shiftStartDate)}</span>
-              ${badge}
+
+    if (state.recapView === 'shifts') {
+      el.recapRowList.classList.add('hidden');
+      el.recapShiftList.classList.remove('hidden');
+      el.recapShiftList.innerHTML = shifts.map((b) => {
+        const isPagi = b.shiftType === 'PAGI';
+        const badge = isPagi
+          ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 font-mono">PAGI 08-20</span>'
+          : '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-harbor-900 font-mono">MALAM 20-08</span>';
+        return `
+          <article class="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="font-mono font-bold text-sm text-slate-900">${escapeHtml(b.shiftStartDate)}</span>
+                ${badge}
+              </div>
+              <span class="text-xs font-semibold text-slate-600">Petugas: ${escapeHtml(b.officers || '-')}</span>
             </div>
-            <span class="text-xs font-semibold text-slate-600">Petugas: ${escapeHtml(b.officers || '-')}</span>
-          </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1 border-t border-slate-100">
-            <div><span class="text-slate-500">Truk / Box:</span> <strong class="font-mono text-slate-900">${b.trucks} / ${b.boxes}</strong></div>
-            <div><span class="text-emerald-700 font-semibold">IN:</span> <strong class="font-mono">${b.in20}x20' | ${b.in40}x40'</strong></div>
-            <div><span class="text-blue-700 font-semibold">OUT:</span> <strong class="font-mono">${b.out20}x20' | ${b.out40}x40'</strong></div>
-            <div><span class="text-slate-500">FL / MT:</span> <strong class="font-mono text-slate-900">${b.fl} / ${b.mt}</strong></div>
-          </div>
-        </article>
-      `;
-    }).join('');
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1 border-t border-slate-100">
+              <div><span class="text-slate-500">Truk / Box:</span> <strong class="font-mono text-slate-900">${b.trucks} / ${b.boxes}</strong></div>
+              <div><span class="text-emerald-700 font-semibold">IN:</span> <strong class="font-mono">${b.in20}x20' | ${b.in40}x40'</strong></div>
+              <div><span class="text-blue-700 font-semibold">OUT:</span> <strong class="font-mono">${b.out20}x20' | ${b.out40}x40'</strong></div>
+              <div><span class="text-slate-500">FL / MT:</span> <strong class="font-mono text-slate-900">${b.fl} / ${b.mt}</strong></div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    } else {
+      el.recapShiftList.classList.add('hidden');
+      el.recapRowList.classList.remove('hidden');
+      const ordered = rows.slice().reverse();
+      el.recapRowList.innerHTML = ordered.map((r) => {
+        const isIn = r.direction === 'IN';
+        const dirBadge = isIn
+          ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">IN</span>'
+          : '<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800">OUT</span>';
+        return `
+          <article class="bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${dirBadge}
+                <span class="font-mono font-bold text-sm text-slate-900">${escapeHtml(r.containerNumber || '-')}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">${escapeHtml(r.loadStatus || '-')} ${escapeHtml(r.sizeFeet || '')}</span>
+                <span class="font-mono font-semibold text-xs text-harbor-900">${escapeHtml(r.licensePlate || '-')}</span>
+              </div>
+              <div class="text-[11px] text-slate-500">
+                ${escapeHtml(r.actualDate)} ${escapeHtml(r.displayTime)} &bull; ${escapeHtml(r.shiftLabel)} &bull; Petugas: ${escapeHtml(r.officerName || '-')}
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${r.containerNumber ? `<button type="button" data-copy-text="${escapeHtml(r.containerNumber)}" class="min-h-[34px] px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700">Salin Kont.</button>` : ''}
+              ${r.licensePlate ? `<button type="button" data-copy-text="${escapeHtml(r.licensePlate)}" class="min-h-[34px] px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700">Salin Nopol</button>` : ''}
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
   }
 
   async function loadRecap() {
@@ -343,16 +541,23 @@
     el.recapErrorState.classList.add('hidden');
     el.recapEmptyState.classList.add('hidden');
     el.recapShiftList.innerHTML = '';
+    el.recapRowList.innerHTML = '';
 
     const params = new URLSearchParams();
-    if (el.recapFrom.value) params.set('from', el.recapFrom.value);
-    if (el.recapTo.value) params.set('to', el.recapTo.value);
+    if (state.recapAllMode) {
+      params.set('all', '1');
+    } else {
+      if (el.recapFrom.value) params.set('from', el.recapFrom.value);
+      if (el.recapTo.value) params.set('to', el.recapTo.value);
+    }
 
     try {
       const data = await apiFetch(`/api/admin/recap?${params.toString()}`, { method: 'GET' });
       state.recap = data;
-      el.recapFrom.value = data.from || el.recapFrom.value;
-      el.recapTo.value = data.to || el.recapTo.value;
+      if (!state.recapAllMode) {
+        el.recapFrom.value = data.from || el.recapFrom.value;
+        el.recapTo.value = data.to || el.recapTo.value;
+      }
       el.recapLoadingState.classList.add('hidden');
       renderRecap();
     } catch (err) {
@@ -364,10 +569,12 @@
 
   function exportRecap(format) {
     const data = state.recap;
-    if (!data || !Array.isArray(data.rows) || data.rows.length === 0) {
-      showToast('Tidak ada data transaksi pada rentang ini untuk di-export.');
+    const filteredRows = getFilteredRecapRows();
+    if (!data || filteredRows.length === 0) {
+      showToast('Tidak ada data transaksi sesuai filter untuk di-export.');
       return;
     }
+    const { summary: s, byShift } = computeRecapAggregates(filteredRows);
 
     const headers = [
       'No', 'No_Kontainer', 'Muatan', 'Ukuran', 'Nopol',
@@ -385,7 +592,9 @@
       ]);
     }
 
-    const tag = `${data.from}_sd_${data.to}`;
+    const dirTag = (el.recapDirectionFilter?.value || 'ALL').toLowerCase();
+    const periodTag = state.recapAllMode ? 'semua_data' : `${data.from}_sd_${data.to}`;
+    const tag = `${periodTag}_${dirTag}`;
 
     if (format === 'XLSX') {
       if (typeof XLSX === 'undefined') {
@@ -401,30 +610,30 @@
       ];
 
       const shiftHeaders = ['Tanggal_Shift', 'Shift', 'Truk', 'Total_Box', "IN_20'", "IN_40'", "OUT_20'", "OUT_40'", 'FL', 'MT', 'Petugas'];
-      const shiftRows = (data.byShift || []).map((b) => [
+      const shiftRows = byShift.map((b) => [
         b.shiftStartDate, b.shiftLabel, b.trucks, b.boxes, b.in20, b.in40, b.out20, b.out40, b.fl, b.mt, b.officers,
       ]);
       const wsShift = XLSX.utils.aoa_to_sheet([shiftHeaders, ...shiftRows]);
       wsShift['!cols'] = [{ wch: 13 }, { wch: 18 }, { wch: 7 }, { wch: 10 }, { wch: 8 }, { wch: 8 }, { wch: 9 }, { wch: 9 }, { wch: 6 }, { wch: 6 }, { wch: 18 }];
       XLSX.utils.book_append_sheet(wb, wsShift, 'Rekap Per Shift');
 
-      const wsAll = XLSX.utils.aoa_to_sheet([headers, ...mapRows(data.rows)]);
+      const wsAll = XLSX.utils.aoa_to_sheet([headers, ...mapRows(filteredRows)]);
       wsAll['!cols'] = colWidths;
       XLSX.utils.book_append_sheet(wb, wsAll, 'Semua (IN & OUT)');
 
-      const wsIn = XLSX.utils.aoa_to_sheet([headers, ...mapRows(data.rows.filter((r) => r.direction === 'IN'))]);
+      const wsIn = XLSX.utils.aoa_to_sheet([headers, ...mapRows(filteredRows.filter((r) => r.direction === 'IN'))]);
       wsIn['!cols'] = colWidths;
       XLSX.utils.book_append_sheet(wb, wsIn, 'Masuk (IN)');
 
-      const wsOut = XLSX.utils.aoa_to_sheet([headers, ...mapRows(data.rows.filter((r) => r.direction === 'OUT'))]);
+      const wsOut = XLSX.utils.aoa_to_sheet([headers, ...mapRows(filteredRows.filter((r) => r.direction === 'OUT'))]);
       wsOut['!cols'] = colWidths;
       XLSX.utils.book_append_sheet(wb, wsOut, 'Keluar (OUT)');
 
-      const s = data.summary || {};
       const wsSum = XLSX.utils.aoa_to_sheet([
         ['Metrik', 'Nilai'],
-        ['Periode', `${data.from} s/d ${data.to}`],
-        ['Jumlah Shift', (data.byShift || []).length],
+        ['Periode', state.recapAllMode ? 'Semua Data' : `${data.from} s/d ${data.to}`],
+        ['Filter Arah', el.recapDirectionFilter?.value || 'ALL'],
+        ['Jumlah Shift', byShift.length],
         ['Total Truk', s.totalTrucks || 0],
         ['Total Box Kontainer', s.totalBoxes || 0],
         ['IN Total (Box)', s.inBoxes || 0],
@@ -451,7 +660,7 @@
       const str = String(v ?? '');
       return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
     }
-    const lines = [headers.join(','), ...mapRows(data.rows).map((row) => row.map(csvEsc).join(','))];
+    const lines = [headers.join(','), ...mapRows(filteredRows).map((row) => row.map(csvEsc).join(','))];
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -572,6 +781,15 @@
       const uid = delBtn.getAttribute('data-delete-user');
       const user = state.users.find((u) => u.id === uid);
       if (user) openDeleteModal(user);
+      return;
+    }
+
+    const copyBtn = e.target.closest('[data-copy-text]');
+    if (copyBtn) {
+      const text = copyBtn.getAttribute('data-copy-text') || '';
+      if (text && navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => showToast(`Disalin: ${text}`)).catch(() => {});
+      }
     }
   });
 
@@ -621,13 +839,46 @@
 
   el.tabAccountsBtn.addEventListener('click', () => switchAdminTab('accounts'));
   el.tabRecapBtn.addEventListener('click', () => switchAdminTab('recap'));
+  el.presetAllBtn.addEventListener('click', () => applyRecapPreset('all'));
   el.presetThisMonthBtn.addEventListener('click', () => applyRecapPreset('this_month'));
   el.presetLastMonthBtn.addEventListener('click', () => applyRecapPreset('last_month'));
   el.preset7DaysBtn.addEventListener('click', () => applyRecapPreset('last_7'));
-  el.loadRecapBtn.addEventListener('click', loadRecap);
+  el.loadRecapBtn.addEventListener('click', () => {
+    state.recapAllMode = !el.recapFrom.value && !el.recapTo.value;
+    loadRecap();
+  });
   el.recapRetryBtn.addEventListener('click', loadRecap);
   el.exportRecapXlsxBtn.addEventListener('click', () => exportRecap('XLSX'));
   el.exportRecapCsvBtn.addEventListener('click', () => exportRecap('CSV'));
+  el.recapViewShiftsBtn.addEventListener('click', () => setRecapSubView('shifts'));
+  el.recapViewRowsBtn.addEventListener('click', () => setRecapSubView('rows'));
+  el.recapDirectionFilter.addEventListener('change', () => {
+    if (el.recapDirectionFilter.value !== 'ALL' && state.recapView !== 'rows') {
+      setRecapSubView('rows');
+    } else {
+      renderRecap();
+    }
+  });
+  el.recapSizeFilter.addEventListener('change', () => {
+    if (el.recapSizeFilter.value !== 'ALL' && state.recapView !== 'rows') {
+      setRecapSubView('rows');
+    } else {
+      renderRecap();
+    }
+  });
+  el.recapSearchInput.addEventListener('input', () => {
+    if (el.recapSearchInput.value.trim() && state.recapView !== 'rows') {
+      setRecapSubView('rows');
+    } else {
+      renderRecap();
+    }
+  });
+  el.recapResetFilterBtn.addEventListener('click', () => {
+    el.recapDirectionFilter.value = 'ALL';
+    el.recapSizeFilter.value = 'ALL';
+    el.recapSearchInput.value = '';
+    renderRecap();
+  });
 
   el.refreshBtn.addEventListener('click', loadUsers);
   el.retryBtn.addEventListener('click', loadUsers);

@@ -329,20 +329,26 @@ routerAdd(
 
     const todayWib = formatWibYmd(Date.now());
     const defaultFrom = todayWib.slice(0, 7) + "-01";
+    const isAllMode = String(e.request.url.query().get("all") || "") === "1";
     const qFrom = String(e.request.url.query().get("from") || "").trim();
     const qTo = String(e.request.url.query().get("to") || "").trim();
     const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
-    const fromDate = ymdRe.test(qFrom) ? qFrom : defaultFrom;
-    const toDate = ymdRe.test(qTo) ? qTo : todayWib;
+    const fromDate = isAllMode ? "" : (ymdRe.test(qFrom) ? qFrom : defaultFrom);
+    const toDate = isAllMode ? "" : (ymdRe.test(qTo) ? qTo : todayWib);
 
-    const fetchTo = addDaysYmd(toDate, 1);
-    const txRecords = $app.findAllRecords(
-      "gate_transactions",
-      $dbx.and(
-        $dbx.exp("shift_date >= {:from}", { from: fromDate }),
-        $dbx.exp("shift_date <= {:to}", { to: fetchTo })
-      )
-    );
+    let txRecords;
+    if (isAllMode) {
+      txRecords = $app.findAllRecords("gate_transactions");
+    } else {
+      const fetchTo = addDaysYmd(toDate, 1);
+      txRecords = $app.findAllRecords(
+        "gate_transactions",
+        $dbx.and(
+          $dbx.exp("shift_date >= {:from}", { from: fromDate }),
+          $dbx.exp("shift_date <= {:to}", { to: fetchTo })
+        )
+      );
+    }
 
     const allItems = $app.findAllRecords("container_items");
     const itemsByTx = {};
@@ -371,7 +377,7 @@ routerAdd(
       const isNextDay = shiftType === "MALAM" && Number.isFinite(hour) && hour >= 0 && hour < 8;
       const shiftStartDate = isNextDay ? addDaysYmd(actualDate, -1) : actualDate;
 
-      if (shiftStartDate < fromDate || shiftStartDate > toDate) continue;
+      if (!isAllMode && (shiftStartDate < fromDate || shiftStartDate > toDate)) continue;
 
       const items = (itemsByTx[rec.id] || []).slice().sort((a, b) => a.sequenceOrder - b.sequenceOrder);
       filteredTx.push({
