@@ -1,9 +1,12 @@
-const CACHE_NAME = 'containergate-planner-v8';
+const CACHE_NAME = 'containergate-planner-v9';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/app.js',
+  '/app.js?v=9',
+  '/admin.html',
+  '/admin.js?v=9',
   '/manifest.webmanifest',
+  '/manifest-admin.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
@@ -35,9 +38,15 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_/')) return;
 
-  // Network-first for HTML/JS so planners always receive fresh releases when online
+  // Network-first with HTTP cache revalidation so planners always get fresh releases when online
+  const isCodeAsset =
+    url.pathname === '/' ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.js');
+  const fetchReq = isCodeAsset ? new Request(req, { cache: 'no-cache' }) : req;
+
   event.respondWith(
-    fetch(req)
+    fetch(fetchReq)
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
