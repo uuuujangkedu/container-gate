@@ -1,5 +1,6 @@
 package com.containergate.ocr.ui
 
+import android.app.DatePickerDialog
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -113,6 +114,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Calendar
+import java.util.Locale
 
 private enum class DashboardFilter(val label: String) {
     ALL("Semua"),
@@ -1015,6 +1018,7 @@ fun DashboardScreen(
             current = activeShift!!.copy(
                 officerName = session.officerName.ifBlank { activeShift!!.officerName }
             ),
+            isAuthenticated = session.isAuthenticated,
             onDismiss = { showShiftDialog = false },
             onSave = { date, type, officer ->
                 scope.launch {
@@ -1526,9 +1530,11 @@ private fun StatusBadge(text: String, bg: Color, fg: Color) {
 @Composable
 private fun SwitchShiftDialog(
     current: ShiftSessionEntity,
+    isAuthenticated: Boolean,
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit
 ) {
+    val context = LocalContext.current
     var date by remember { mutableStateOf(current.shiftDate) }
     var shiftType by remember { mutableStateOf(current.shiftType) }
     var officerName by remember { mutableStateOf(current.officerName) }
@@ -1538,11 +1544,77 @@ private fun SwitchShiftDialog(
         title = { Text("Atur Shift Aktif", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = GateColors.CobaltBg),
+                    border = BorderStroke(1.dp, GateColors.CobaltText.copy(alpha = 0.25f)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Kegunaan Atur Shift Aktif",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GateColors.CobaltText
+                        )
+                        Text(
+                            text = "Menentukan shift (tanggal + PAGI/MALAM) yang sedang dibuka di layar utama, termasuk tujuan simpan scan baru, data yang ditarik dari server (online), dan bahan Export Excel/CSV. Mengganti shift tidak menghapus data shift lain.",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = GateColors.InkPrimary
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },
-                    label = { Text("Tanggal (YYYY-MM-DD)") },
+                    label = { Text("Tanggal Mulai Shift (YYYY-MM-DD)") },
                     singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val parts = date.split("-")
+                                val cal = Calendar.getInstance().apply {
+                                    if (parts.size == 3) {
+                                        val y = parts[0].toIntOrNull()
+                                        val m = parts[1].toIntOrNull()
+                                        val d = parts[2].toIntOrNull()
+                                        if (y != null && m != null && d != null) {
+                                            set(Calendar.YEAR, y)
+                                            set(Calendar.MONTH, m - 1)
+                                            set(Calendar.DAY_OF_MONTH, d)
+                                        }
+                                    }
+                                }
+                                DatePickerDialog(
+                                    context,
+                                    { _, year, monthZero, dayOfMonth ->
+                                        date = String.format(
+                                            Locale.US,
+                                            "%04d-%02d-%02d",
+                                            year,
+                                            monthZero + 1,
+                                            dayOfMonth
+                                        )
+                                    },
+                                    cal.get(Calendar.YEAR),
+                                    cal.get(Calendar.MONTH),
+                                    cal.get(Calendar.DAY_OF_MONTH)
+                                ).show()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = "Pilih tanggal shift",
+                                tint = GateColors.HarborNavy
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1568,6 +1640,16 @@ private fun SwitchShiftDialog(
                     value = officerName,
                     onValueChange = { officerName = it },
                     label = { Text("Nama Petugas") },
+                    supportingText = {
+                        Text(
+                            text = if (isAuthenticated) {
+                                "Saat online, nama petugas otomatis mengikuti akun Anda di Pengaturan."
+                            } else {
+                                "Mode offline: nama ini dicatat pada scan baru hingga Anda masuk akun."
+                            },
+                            fontSize = 11.sp
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1578,7 +1660,7 @@ private fun SwitchShiftDialog(
                 onClick = { onSave(date.trim(), shiftType, officerName.trim()) },
                 colors = ButtonDefaults.buttonColors(containerColor = GateColors.CargoOrange)
             ) {
-                Text("Simpan Shift")
+                Text("Buka Shift Ini")
             }
         },
         dismissButton = {
