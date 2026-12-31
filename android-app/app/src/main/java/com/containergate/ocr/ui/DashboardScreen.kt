@@ -867,6 +867,17 @@ fun DashboardScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = { Text("Cari Nopol atau No. Kontainer...") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Hapus semua pencarian",
+                                        tint = GateColors.InkSecondary
+                                    )
+                                }
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)

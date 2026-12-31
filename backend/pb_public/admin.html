@@ -274,12 +274,21 @@
             <div class="sm:col-span-7">
               <label for="recapSearchInput" class="block text-xs font-semibold text-slate-700 mb-1">Cari Nopol / No. Kontainer / ISO / Petugas</label>
               <div class="flex gap-2">
-                <input
-                  id="recapSearchInput"
-                  type="search"
-                  placeholder="Contoh: B9216UIZ atau EGSU1285244"
-                  class="flex-1 min-h-[42px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400"
-                />
+                <div class="relative flex-1">
+                  <input
+                    id="recapSearchInput"
+                    type="text"
+                    placeholder="Contoh: B9216UIZ atau EGSU1285244"
+                    class="w-full min-h-[42px] rounded-lg border border-slate-300 pl-3 pr-10 py-1.5 text-sm text-slate-900 placeholder:text-slate-400"
+                  />
+                  <button
+                    id="clearRecapSearchBtn"
+                    type="button"
+                    aria-label="Hapus pencarian"
+                    title="Hapus semua pencarian"
+                    class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[32px] min-w-[32px] rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 text-base font-bold inline-flex items-center justify-center"
+                  >&times;</button>
+                </div>
                 <button id="recapResetFilterBtn" type="button" class="min-h-[42px] px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 shrink-0">Reset</button>
               </div>
             </div>
@@ -434,6 +443,6 @@
   <!-- TOAST -->
   <div id="toastBanner" role="status" aria-live="polite" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"></div>
 
-  <script src="./admin.js?v=11"></script>
+  <script src="./admin.js?v=12"></script>
 </body>
 </html>

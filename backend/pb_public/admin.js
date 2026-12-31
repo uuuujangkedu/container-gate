@@ -49,6 +49,7 @@
     recapDirectionFilter: document.getElementById('recapDirectionFilter'),
     recapSizeFilter: document.getElementById('recapSizeFilter'),
     recapSearchInput: document.getElementById('recapSearchInput'),
+    clearRecapSearchBtn: document.getElementById('clearRecapSearchBtn'),
     recapResetFilterBtn: document.getElementById('recapResetFilterBtn'),
     recapViewShiftsBtn: document.getElementById('recapViewShiftsBtn'),
     recapViewRowsBtn: document.getElementById('recapViewRowsBtn'),
@@ -940,17 +941,31 @@
       renderRecap();
     }
   });
+  function syncClearRecapSearchBtn() {
+    if (!el.clearRecapSearchBtn) return;
+    el.clearRecapSearchBtn.classList.toggle('hidden', !el.recapSearchInput.value);
+  }
   el.recapSearchInput.addEventListener('input', () => {
+    syncClearRecapSearchBtn();
     if (el.recapSearchInput.value.trim() && state.recapView !== 'rows') {
       setRecapSubView('rows');
     } else {
       renderRecap();
     }
   });
+  if (el.clearRecapSearchBtn) {
+    el.clearRecapSearchBtn.addEventListener('click', () => {
+      el.recapSearchInput.value = '';
+      syncClearRecapSearchBtn();
+      renderRecap();
+      el.recapSearchInput.focus();
+    });
+  }
   el.recapResetFilterBtn.addEventListener('click', () => {
     el.recapDirectionFilter.value = 'ALL';
     el.recapSizeFilter.value = 'ALL';
     el.recapSearchInput.value = '';
+    syncClearRecapSearchBtn();
     renderRecap();
   });
 

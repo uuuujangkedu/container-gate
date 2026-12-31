@@ -89,6 +89,7 @@
     filterShift: document.getElementById('filterShift'),
     filterDirection: document.getElementById('filterDirection'),
     searchInput: document.getElementById('searchInput'),
+    clearSearchBtn: document.getElementById('clearSearchBtn'),
     resetFiltersBtn: document.getElementById('resetFiltersBtn'),
 
     loadingState: document.getElementById('loadingState'),
@@ -1963,12 +1964,28 @@
   });
   el.filterShift.addEventListener('change', renderBoard);
   if (el.filterDirection) el.filterDirection.addEventListener('change', renderBoard);
-  el.searchInput.addEventListener('input', renderBoard);
+  function syncClearSearchBtn() {
+    if (!el.clearSearchBtn) return;
+    el.clearSearchBtn.classList.toggle('hidden', !el.searchInput.value);
+  }
+  el.searchInput.addEventListener('input', () => {
+    syncClearSearchBtn();
+    renderBoard();
+  });
+  if (el.clearSearchBtn) {
+    el.clearSearchBtn.addEventListener('click', () => {
+      el.searchInput.value = '';
+      syncClearSearchBtn();
+      renderBoard();
+      el.searchInput.focus();
+    });
+  }
   el.resetFiltersBtn.addEventListener('click', () => {
     el.filterDate.value = getActiveShiftDateString();
     el.filterShift.value = 'ALL';
     if (el.filterDirection) el.filterDirection.value = 'ALL';
     el.searchInput.value = '';
+    syncClearSearchBtn();
     renderBoard();
   });
 
