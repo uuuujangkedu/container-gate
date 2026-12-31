@@ -1,8 +1,8 @@
-const CACHE_NAME = 'containergate-planner-v15';
+const CACHE_NAME = 'containergate-planner-v16';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/app.js?v=14',
+  '/app.js?v=16',
   '/admin.html',
   '/admin.js?v=14',
   '/manifest.webmanifest',

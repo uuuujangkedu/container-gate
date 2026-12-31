@@ -28,6 +28,7 @@
     deletedContainerIds: [],
     lastAuthRefreshAt: 0,
     loggedInAt: Date.now(),
+    onlyDuplicates: false,
     jadwal: {
       data: null,
       weekOffset: 0,
@@ -63,6 +64,9 @@
     undoDeleteBar: document.getElementById('undoDeleteBar'),
     undoDeleteText: document.getElementById('undoDeleteText'),
     undoDeleteBtn: document.getElementById('undoDeleteBtn'),
+    duplicateAlertBar: document.getElementById('duplicateAlertBar'),
+    duplicateAlertText: document.getElementById('duplicateAlertText'),
+    duplicateFilterToggleBtn: document.getElementById('duplicateFilterToggleBtn'),
     aksiColHeader: document.getElementById('aksiColHeader'),
     refreshBtn: document.getElementById('refreshBtn'),
     exportCsvBtn: document.getElementById('exportCsvBtn'),
@@ -654,8 +658,52 @@
     `;
   }
 
+  function computeDuplicateTxIds(rows) {
+    const keyMap = new Map();
+    for (const tx of rows) {
+      const meta = getShiftMeta(tx);
+      const dir = String(tx.direction || '').toUpperCase();
+      const items = state.containersByTx.get(tx.id) || [];
+      for (const c of items) {
+        const num = compactCode(c.container_number);
+        if (!num) continue;
+        const key = `${meta.shiftStartDate}|${meta.shiftType}|${dir}|${num}`;
+        if (!keyMap.has(key)) keyMap.set(key, new Set());
+        keyMap.get(key).add(tx.id);
+      }
+    }
+    const dups = new Set();
+    for (const ids of keyMap.values()) {
+      if (ids.size > 1) {
+        ids.forEach((id) => dups.add(id));
+      }
+    }
+    return dups;
+  }
+
   function renderBoard() {
-    const filtered = getFilteredTransactions();
+    const baseFiltered = getFilteredTransactions();
+    const duplicateIds = computeDuplicateTxIds(baseFiltered);
+
+    if (duplicateIds.size === 0 && state.onlyDuplicates) {
+      state.onlyDuplicates = false;
+    }
+
+    if (el.duplicateAlertBar && el.duplicateAlertText && el.duplicateFilterToggleBtn) {
+      if (duplicateIds.size > 0) {
+        el.duplicateAlertText.textContent = `Terdeteksi ${duplicateIds.size} transaksi dengan nomor kontainer & arah yang sama pada shift ini. Periksa agar tidak dobel.`;
+        el.duplicateFilterToggleBtn.textContent = state.onlyDuplicates
+          ? 'Tampilkan Semua'
+          : `Tampilkan Duplikat (${duplicateIds.size})`;
+        el.duplicateAlertBar.classList.remove('hidden');
+      } else {
+        el.duplicateAlertBar.classList.add('hidden');
+      }
+    }
+
+    const filtered = state.onlyDuplicates
+      ? baseFiltered.filter((tx) => duplicateIds.has(tx.id))
+      : baseFiltered;
     updateSummaryStats(filtered);
 
     el.loadingState.classList.add('hidden');
@@ -684,8 +732,14 @@
             ? '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">IN</span>'
             : '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">OUT</span>';
 
+        const isDup = duplicateIds.has(tx.id);
+        const dupBadge = isDup
+          ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">DUPLIKAT</span>'
+          : '';
+
         const rowClasses = [
           'transition-colors hover:bg-slate-50',
+          isDup ? 'bg-red-50/40' : '',
           state.newHighlightIds.has(tx.id) ? 'row-new' : '',
         ]
           .filter(Boolean)
@@ -699,9 +753,10 @@
         return `
           <tr class="${rowClasses}" data-tx-row="${escapeHtml(tx.id)}">
             <td class="py-3.5 pl-4 pr-3 align-top whitespace-nowrap">
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-mono font-bold text-slate-900">${escapeHtml(tx.display_time)}</span>
                 ${dirBadge}
+                ${dupBadge}
               </div>
               <div class="text-xs text-slate-500 mt-1">${escapeHtml(meta.actualDate)} / ${escapeHtml(meta.shiftType)}</div>
               ${dayChangeBadge}
@@ -770,9 +825,15 @@
             ? '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">IN</span>'
             : '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">OUT</span>';
 
+        const isDup = duplicateIds.has(tx.id);
+        const dupBadge = isDup
+          ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">DUPLIKAT</span>'
+          : '';
+
         const meta = getShiftMeta(tx);
         const cardClasses = [
           'p-4 space-y-3',
+          isDup ? 'bg-red-50/40' : '',
           state.newHighlightIds.has(tx.id) ? 'row-new' : '',
         ]
           .filter(Boolean)
@@ -789,6 +850,7 @@
                   class="min-h-[32px] px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                 >Salin</button>
                 ${dirBadge}
+                ${dupBadge}
               </div>
               <div class="text-right shrink-0">
                 <div class="font-mono font-bold text-sm text-slate-900">${escapeHtml(tx.display_time)}</div>
@@ -2041,6 +2103,12 @@
   if (el.undoDeleteBtn) {
     el.undoDeleteBtn.addEventListener('click', undoScheduledDelete);
   }
+  if (el.duplicateFilterToggleBtn) {
+    el.duplicateFilterToggleBtn.addEventListener('click', () => {
+      state.onlyDuplicates = !state.onlyDuplicates;
+      renderBoard();
+    });
+  }
   el.retryLoadBtn.addEventListener('click', () => loadAllData());
   el.exportCsvBtn.addEventListener('click', openExportModal);
   if (el.exportCloseBtn) el.exportCloseBtn.addEventListener('click', closeExportModal);
@@ -2080,6 +2148,7 @@
     el.filterShift.value = 'ALL';
     if (el.filterDirection) el.filterDirection.value = 'ALL';
     el.searchInput.value = '';
+    state.onlyDuplicates = false;
     syncClearSearchBtn();
     renderBoard();
   });

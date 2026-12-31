@@ -91,7 +91,7 @@
   </style>
   <script defer src="https://cdn.jsdelivr.net/npm/pocketbase@0.26.2/dist/pocketbase.umd.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./app.js?v=14"></script>
+  <script defer src="./app.js?v=16"></script>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
 
@@ -454,6 +454,25 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- Duplicate Detection Alert Strip (shown only when duplicate containers exist) -->
+      <section
+        id="duplicateAlertBar"
+        role="alert"
+        class="hidden rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-red-900"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded bg-red-600 text-white font-bold uppercase text-[10px] shrink-0">Duplikat</span>
+          <span id="duplicateAlertText" class="font-medium"></span>
+        </div>
+        <button
+          id="duplicateFilterToggleBtn"
+          type="button"
+          class="min-h-[34px] px-3 py-1 rounded-lg border border-red-300 bg-white hover:bg-red-100 text-xs font-bold text-red-800 shrink-0"
+        >
+          Tampilkan Duplikat Saja
+        </button>
       </section>
 
       <!-- Main Data Area -->

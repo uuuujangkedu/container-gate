@@ -97,6 +97,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.containergate.ocr.data.DuplicateDetector
 import com.containergate.ocr.data.local.ContainerSize
 import com.containergate.ocr.data.local.DirectionType
 import com.containergate.ocr.data.local.LoadStatus
@@ -133,6 +134,7 @@ private enum class DashboardFilter(val label: String) {
     ALL("Semua"),
     IN("Masuk (IN)"),
     OUT("Keluar (OUT)"),
+    DUPLICATES("Duplikat"),
     UNSHARED_WA("Belum WA"),
     UNSYNCED("Belum Sync")
 }
@@ -395,7 +397,11 @@ fun DashboardScreen(
         }
     }
 
-    val filteredTransactions = remember(transactions, searchQuery, selectedFilter, pendingUndoDeleteTx) {
+    val duplicateTxIds = remember(transactions) {
+        DuplicateDetector.findDuplicateTransactionIds(transactions)
+    }
+
+    val filteredTransactions = remember(transactions, searchQuery, selectedFilter, pendingUndoDeleteTx, duplicateTxIds) {
         val hiddenDeleteId = pendingUndoDeleteTx?.transaction?.id
         val q = searchQuery.trim().lowercase()
         transactions.filter { item ->
@@ -405,6 +411,7 @@ fun DashboardScreen(
                 DashboardFilter.ALL -> true
                 DashboardFilter.IN -> tx.direction == DirectionType.IN
                 DashboardFilter.OUT -> tx.direction == DirectionType.OUT
+                DashboardFilter.DUPLICATES -> tx.id in duplicateTxIds
                 DashboardFilter.UNSHARED_WA -> !tx.isSharedToWa
                 DashboardFilter.UNSYNCED -> tx.syncStatus != SyncStatus.SYNCED
             }
@@ -977,17 +984,33 @@ fun DashboardScreen(
                     )
 
                     val unsharedWaCount = transactions.count { !it.transaction.isSharedToWa }
+                    val visibleFilters = remember(duplicateTxIds.size) {
+                        DashboardFilter.entries.filter { f ->
+                            f != DashboardFilter.DUPLICATES || duplicateTxIds.isNotEmpty()
+                        }
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(DashboardFilter.entries) { filter ->
-                            val chipLabel = if (filter == DashboardFilter.UNSHARED_WA && unsharedWaCount > 0) {
-                                "${filter.label} ($unsharedWaCount)"
-                            } else {
-                                filter.label
+                        items(visibleFilters) { filter ->
+                            val chipLabel = when {
+                                filter == DashboardFilter.DUPLICATES -> "Duplikat (${duplicateTxIds.size})"
+                                filter == DashboardFilter.UNSHARED_WA && unsharedWaCount > 0 -> "${filter.label} ($unsharedWaCount)"
+                                else -> filter.label
                             }
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
-                                label = { Text(chipLabel, fontSize = 12.sp) }
+                                label = {
+                                    Text(
+                                        text = chipLabel,
+                                        fontSize = 12.sp,
+                                        color = if (filter == DashboardFilter.DUPLICATES && selectedFilter != filter) {
+                                            GateColors.DangerText
+                                        } else {
+                                            Color.Unspecified
+                                        },
+                                        fontWeight = if (filter == DashboardFilter.DUPLICATES) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
                             )
                         }
                     }
@@ -1031,6 +1054,7 @@ fun DashboardScreen(
                     val txId = item.transaction.id
                     TransactionCard(
                         txWithContainers = item,
+                        isDuplicate = txId in duplicateTxIds,
                         isGuest = isGuest,
                         isSelectionMode = isSelectionMode,
                         isSelected = txId in selectedTxIds,
@@ -1988,6 +2012,7 @@ private fun StatPill(label: String, value: String, valueColor: Color) {
 @Composable
 private fun TransactionCard(
     txWithContainers: TransactionWithContainers,
+    isDuplicate: Boolean = false,
     isGuest: Boolean = false,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -2079,6 +2104,13 @@ private fun TransactionCard(
                         bg = if (isIn) GateColors.EmeraldBg else GateColors.CobaltBg,
                         fg = if (isIn) GateColors.EmeraldText else GateColors.CobaltText
                     )
+                    if (isDuplicate) {
+                        StatusBadge(
+                            text = "DUPLIKAT",
+                            bg = GateColors.DangerBg,
+                            fg = GateColors.DangerText
+                        )
+                    }
                     Text(
                         text = tx.licensePlate,
                         fontFamily = FontFamily.Monospace,

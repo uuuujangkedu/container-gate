@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.containergate.ocr.data.DuplicateDetector
 import com.containergate.ocr.data.local.ContainerSize
 import com.containergate.ocr.data.local.ContainerType
 import com.containergate.ocr.data.local.DirectionType
@@ -107,6 +108,7 @@ import com.containergate.ocr.ocr.ContainerIsoParser
 import com.containergate.ocr.ocr.OcrProcessor
 import com.containergate.ocr.ui.theme.GateColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -159,6 +161,10 @@ fun ConfirmTransactionScreen(
     val existing = input.existingTx
     val capture = input.captureBundle
     val activeShift by repository.observeActiveShift().collectAsState(initial = null)
+    val shiftTransactionsFlow = remember(activeShift?.id) {
+        activeShift?.let { repository.observeTransactionsForShift(it.id) } ?: flowOf(emptyList())
+    }
+    val shiftTransactions by shiftTransactionsFlow.collectAsState(initial = emptyList())
 
     var direction by remember {
         mutableStateOf(existing?.transaction?.direction ?: input.initialDirection)
@@ -259,6 +265,26 @@ fun ConfirmTransactionScreen(
     val undoHistory = remember { mutableStateListOf<ConfirmPhotoSnapshot>() }
     var pendingPlateSuggestion by remember { mutableStateOf<String?>(null) }
     val pendingContainerSuggestions = remember { mutableStateMapOf<Int, ContainerOcrSuggestion>() }
+    var pendingDuplicateConfirmShareWa by remember { mutableStateOf<Boolean?>(null) }
+
+    val duplicateMatches = remember(
+        shiftTransactions,
+        existing?.transaction?.id,
+        direction,
+        licensePlate,
+        containerDrafts.map { it.containerNumber }
+    ) {
+        DuplicateDetector.findMatchesForInput(
+            existingTransactions = shiftTransactions,
+            excludeTxId = existing?.transaction?.id,
+            direction = direction,
+            licensePlate = licensePlate,
+            containerNumbers = containerDrafts.map { it.containerNumber }
+        )
+    }
+    val strongDuplicateMatches = remember(duplicateMatches) {
+        duplicateMatches.filter { it.isStrongContainerDuplicate }
+    }
 
     fun pushUndoSnapshot(actionLabel: String) {
         undoHistory.add(
@@ -607,15 +633,7 @@ fun ConfirmTransactionScreen(
         }
     }
 
-    fun saveAndFinish(shareToWa: Boolean) {
-        if (licensePlate.isBlank()) {
-            Toast.makeText(context, "Nomor polisi wajib diisi.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (containerDrafts.isEmpty() || containerDrafts.any { it.containerNumber.isBlank() }) {
-            Toast.makeText(context, "Nomor kontainer wajib diisi.", Toast.LENGTH_SHORT).show()
-            return
-        }
+    fun performSave(shareToWa: Boolean) {
         isSaving = true
         scope.launch {
             val validatedDrafts = containerDrafts.map { draft ->
@@ -649,6 +667,22 @@ fun ConfirmTransactionScreen(
         }
     }
 
+    fun saveAndFinish(shareToWa: Boolean) {
+        if (licensePlate.isBlank()) {
+            Toast.makeText(context, "Nomor polisi wajib diisi.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (containerDrafts.isEmpty() || containerDrafts.any { it.containerNumber.isBlank() }) {
+            Toast.makeText(context, "Nomor kontainer wajib diisi.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (strongDuplicateMatches.isNotEmpty()) {
+            pendingDuplicateConfirmShareWa = shareToWa
+            return
+        }
+        performSave(shareToWa)
+    }
+
     Scaffold(
         containerColor = GateColors.PaperBg,
         contentWindowInsets = WindowInsets.systemBars,
@@ -671,7 +705,50 @@ fun ConfirmTransactionScreen(
                     }
                 },
                 actions = {
-                    if (undoHistory.isNotEmpty()) {
+                    if (duplicateMatches.isNotEmpty()) {
+                val isStrong = strongDuplicateMatches.isNotEmpty()
+                val first = duplicateMatches.first()
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isStrong) GateColors.DangerBg else GateColors.AmberBg
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        (if (isStrong) GateColors.DangerText else GateColors.AmberText).copy(alpha = 0.45f)
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (isStrong) {
+                                "Peringatan: Data Kontainer Sama Sudah Terinput!"
+                            } else {
+                                "Catatan: Nopol Sama Sudah Pernah ${first.existingDirection} di Shift Ini"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (isStrong) GateColors.DangerText else GateColors.AmberText
+                        )
+                        val desc = if (isStrong) {
+                            "Kontainer ${first.matchedContainers.joinToString(", ")} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} (Nopol ${first.existingPlate}). Periksa kembali agar tidak dobel."
+                        } else {
+                            "Nopol ${first.existingPlate} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} di shift ini (dengan kontainer berbeda)."
+                        }
+                        Text(
+                            text = desc,
+                            fontSize = 12.sp,
+                            color = GateColors.InkPrimary
+                        )
+                    }
+                }
+            }
+
+            if (undoHistory.isNotEmpty()) {
                         IconButton(
                             onClick = { performUndo() },
                             enabled = !isSaving && !isDeleting && !isScanningGallery
@@ -763,6 +840,49 @@ fun ConfirmTransactionScreen(
                         fontSize = 12.sp,
                         color = GateColors.InkSecondary
                     )
+                }
+            }
+
+            if (duplicateMatches.isNotEmpty()) {
+                val isStrong = strongDuplicateMatches.isNotEmpty()
+                val first = duplicateMatches.first()
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isStrong) GateColors.DangerBg else GateColors.AmberBg
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        (if (isStrong) GateColors.DangerText else GateColors.AmberText).copy(alpha = 0.45f)
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (isStrong) {
+                                "Peringatan: Data Kontainer Sama Sudah Terinput!"
+                            } else {
+                                "Catatan: Nopol Sama Sudah Pernah ${first.existingDirection} di Shift Ini"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (isStrong) GateColors.DangerText else GateColors.AmberText
+                        )
+                        val desc = if (isStrong) {
+                            "Kontainer ${first.matchedContainers.joinToString(", ")} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} (Nopol ${first.existingPlate}). Periksa kembali agar tidak dobel."
+                        } else {
+                            "Nopol ${first.existingPlate} sudah tercatat ${first.existingDirection} pada jam ${first.existingTime} di shift ini (dengan kontainer berbeda)."
+                        }
+                        Text(
+                            text = desc,
+                            fontSize = 12.sp,
+                            color = GateColors.InkPrimary
+                        )
+                    }
                 }
             }
 
@@ -1460,6 +1580,46 @@ fun ConfirmTransactionScreen(
 
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    val dupConfirmShare = pendingDuplicateConfirmShareWa
+    if (dupConfirmShare != null && strongDuplicateMatches.isNotEmpty()) {
+        val summaryLines = strongDuplicateMatches.take(3).joinToString("\n") { m ->
+            "- ${m.matchedContainers.joinToString(", ")} (${m.existingDirection}, jam ${m.existingTime}, Nopol ${m.existingPlate})"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDuplicateConfirmShareWa = null },
+            title = {
+                Text(
+                    text = "Data Sama Terdeteksi!",
+                    fontWeight = FontWeight.Bold,
+                    color = GateColors.DangerText
+                )
+            },
+            text = {
+                Text(
+                    text = "Nomor kontainer berikut sudah pernah terinput dengan arah yang sama di shift ini:\n\n$summaryLines\n\nYakin ingin tetap menyimpan?",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val share = dupConfirmShare
+                        pendingDuplicateConfirmShareWa = null
+                        performSave(share)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GateColors.DangerText)
+                ) {
+                    Text("Tetap Simpan", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pendingDuplicateConfirmShareWa = null }) {
+                    Text("Batal (Cek Ulang)", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     zoomPhoto?.let { req ->
