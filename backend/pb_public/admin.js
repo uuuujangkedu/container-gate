@@ -7,6 +7,7 @@
     token: '',
     record: null,
     users: [],
+    shiftGroupsData: null,
     activeTab: 'accounts',
     recap: null,
     recapAllMode: false,
@@ -33,10 +34,21 @@
     adminIdentityText: document.getElementById('adminIdentityText'),
     logoutBtn: document.getElementById('logoutBtn'),
     tabAccountsBtn: document.getElementById('tabAccountsBtn'),
+    tabShiftsBtn: document.getElementById('tabShiftsBtn'),
     tabRecapBtn: document.getElementById('tabRecapBtn'),
     tabTrashBtn: document.getElementById('tabTrashBtn'),
     tabLogsBtn: document.getElementById('tabLogsBtn'),
     accountsPanel: document.getElementById('accountsPanel'),
+    shiftsPanel: document.getElementById('shiftsPanel'),
+    shiftNowBadge: document.getElementById('shiftNowBadge'),
+    refreshShiftsBtn: document.getElementById('refreshShiftsBtn'),
+    shiftsLoadingState: document.getElementById('shiftsLoadingState'),
+    shiftsErrorState: document.getElementById('shiftsErrorState'),
+    shiftsErrorMsg: document.getElementById('shiftsErrorMsg'),
+    shiftsRetryBtn: document.getElementById('shiftsRetryBtn'),
+    shiftGroupsGrid: document.getElementById('shiftGroupsGrid'),
+    shiftAssignSection: document.getElementById('shiftAssignSection'),
+    shiftAssignList: document.getElementById('shiftAssignList'),
     recapPanel: document.getElementById('recapPanel'),
     trashPanel: document.getElementById('trashPanel'),
     logsPanel: document.getElementById('logsPanel'),
@@ -119,6 +131,9 @@
     uName: document.getElementById('uName'),
     uEmail: document.getElementById('uEmail'),
     uRole: document.getElementById('uRole'),
+    uShiftGroup: document.getElementById('uShiftGroup'),
+    uShiftGroupWrap: document.getElementById('uShiftGroupWrap'),
+    uShiftGroupHint: document.getElementById('uShiftGroupHint'),
     uPass: document.getElementById('uPass'),
     uPassLabel: document.getElementById('uPassLabel'),
     uAdminPass: document.getElementById('uAdminPass'),
@@ -230,6 +245,70 @@
     return parts.map((p) => p[0]?.toUpperCase() || '').join('') || 'U';
   }
 
+  function shiftGroupLabel(groupId) {
+    if (groupId === 'grup_a') return 'Grup A';
+    if (groupId === 'grup_b') return 'Grup B';
+    if (groupId === 'grup_c') return 'Grup C';
+    return '';
+  }
+
+  function shiftGroupBadgeForUser(u) {
+    if (String(u.role || '').toLowerCase() === 'guest') return '';
+    const sgData = state.shiftGroupsData;
+    const match = sgData && Array.isArray(sgData.allUsers)
+      ? sgData.allUsers.find((x) => x.id === u.id)
+      : null;
+    const explicit = String(u.shiftGroup || match?.shiftGroup || '').toLowerCase();
+    const effective = explicit || String(match?.effectiveGroup || '').toLowerCase();
+    if (!effective) return '';
+    const label = shiftGroupLabel(effective);
+    const groupInfo = sgData && Array.isArray(sgData.groups)
+      ? sgData.groups.find((g) => g.id === effective)
+      : null;
+    const statusText = groupInfo ? ` (${groupInfo.activeShiftType})` : '';
+    const prefix = explicit ? '' : 'Auto: ';
+    const cls = groupInfo && groupInfo.isOnDutyNow
+      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+      : 'bg-harbor-50 text-harbor-900 border border-slate-200';
+    return `<span class="px-2 py-0.5 rounded text-[10px] font-bold ${cls}">${escapeHtml(prefix + label + statusText)}</span>`;
+  }
+
+  function syncShiftGroupDropdownOptions() {
+    if (!el.uShiftGroup) return;
+    const prevVal = el.uShiftGroup.value;
+    const groups = Array.isArray(state.shiftGroupsData?.groups) ? state.shiftGroupsData.groups : [];
+    const options = ['<option value="">Otomatis (Cocokkan nama di jadwalbsi)</option>'];
+    const fallbackIds = ['grup_a', 'grup_b', 'grup_c'];
+    fallbackIds.forEach((gid) => {
+      const g = groups.find((x) => x.id === gid);
+      if (g) {
+        const membersPreview = (g.jadwalMembers || []).slice(0, 4).join(', ');
+        const statusTag = g.isOnDutyNow ? `Aktif: ${g.activeShiftType}` : g.activeShiftType;
+        options.push(
+          `<option value="${gid}">${escapeHtml(g.label)} (${escapeHtml(statusTag)}${membersPreview ? ' | ' + escapeHtml(membersPreview) : ''})</option>`
+        );
+      } else {
+        options.push(`<option value="${gid}">${escapeHtml(shiftGroupLabel(gid))}</option>`);
+      }
+    });
+    el.uShiftGroup.innerHTML = options.join('');
+    el.uShiftGroup.value = prevVal;
+  }
+
+  function syncShiftGroupFieldByRole() {
+    if (!el.uShiftGroup || !el.uRole) return;
+    const isGuestRole = el.uRole.value === 'guest';
+    el.uShiftGroup.disabled = isGuestRole;
+    if (isGuestRole) {
+      el.uShiftGroup.value = '';
+      if (el.uShiftGroupHint) {
+        el.uShiftGroupHint.textContent = 'Akun Tamu (Guest) selalu mode lihat saja sehingga tidak memerlukan grup shift.';
+      }
+    } else if (el.uShiftGroupHint) {
+      el.uShiftGroupHint.textContent = 'Pilih salah satu dari 3 grup agar akun langsung mengikuti jadwal shift grup tersebut.';
+    }
+  }
+
   function renderUsers() {
     const list = state.users;
     el.statTotal.textContent = String(list.length);
@@ -255,6 +334,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(u.name || '-')}</span>
                 ${roleBadgeHtml(u.role)}
+                ${shiftGroupBadgeForUser(u)}
                 ${isSelf ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">Akun Anda</span>' : ''}
               </div>
               <div class="text-xs font-mono text-slate-600 truncate">${escapeHtml(u.email)}</div>
@@ -908,13 +988,178 @@
     state.purgingTx = null;
   }
 
+  function shortDayName(ymd) {
+    const parts = String(ymd || '').split('-').map(Number);
+    if (parts.length !== 3) return '';
+    const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+    const names = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    return `${names[d.getUTCDay()]} ${parts[2]}`;
+  }
+
+  function renderShiftGroups() {
+    const data = state.shiftGroupsData;
+    if (!data) return;
+
+    if (el.shiftNowBadge) {
+      el.shiftNowBadge.textContent = `Aktif: ${data.currentShiftType} (${data.activeShiftDate})`;
+    }
+
+    const groups = Array.isArray(data.groups) ? data.groups : [];
+    if (el.shiftGroupsGrid) {
+      el.shiftGroupsGrid.innerHTML = groups.map((g) => {
+        const isOnDuty = Boolean(g.isOnDutyNow);
+        const statusCls = g.activeShiftType === 'PAGI'
+          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+          : (g.activeShiftType === 'MALAM'
+            ? 'bg-blue-100 text-blue-800 border-blue-200'
+            : 'bg-slate-100 text-slate-600 border-slate-200');
+        const cardBorder = isOnDuty ? 'border-emerald-400 ring-1 ring-emerald-200' : 'border-slate-200';
+        const statusText = isOnDuty ? `TUGAS: ${g.activeShiftType}` : g.activeShiftType;
+
+        const weekStrip = (g.weekSchedule || []).map((day) => {
+          const isToday = day.tanggal === data.today;
+          const code = day.shiftType === 'PAGI' ? 'P' : (day.shiftType === 'MALAM' ? 'M' : 'O');
+          const pillCls = day.shiftType === 'PAGI'
+            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            : (day.shiftType === 'MALAM'
+              ? 'bg-blue-50 text-blue-800 border-blue-200'
+              : 'bg-slate-50 text-slate-500 border-slate-200');
+          return `
+            <div class="flex flex-col items-center rounded border px-1 py-1 text-center ${pillCls} ${isToday ? 'ring-1 ring-harbor-900 font-bold' : ''}">
+              <span class="text-[9px] leading-tight">${escapeHtml(shortDayName(day.tanggal))}</span>
+              <span class="text-[11px] font-mono font-bold mt-0.5">${code}</span>
+            </div>
+          `;
+        }).join('');
+
+        const jadwalMembersHtml = (g.jadwalMembers || []).length
+          ? g.jadwalMembers.map((m) => `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">${escapeHtml(m)}</span>`).join('')
+          : '<span class="text-xs text-slate-400">Belum ada nama di jadwal</span>';
+
+        const assignedUsersHtml = (g.assignedUsers || []).length
+          ? g.assignedUsers.map((u) => `
+              <div class="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-bold text-xs text-slate-900 truncate">${escapeHtml(u.name || '-')}</span>
+                    ${roleBadgeHtml(u.role)}
+                  </div>
+                  <div class="text-[10px] text-slate-500 truncate">${escapeHtml(u.isExplicit ? 'Diatur Admin' : 'Otomatis dari nama')}</div>
+                </div>
+                <button
+                  type="button"
+                  data-edit-user="${escapeHtml(u.id)}"
+                  class="min-h-[30px] px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 shrink-0"
+                >Edit</button>
+              </div>
+            `).join('')
+          : '<div class="text-xs text-slate-400 italic py-1">Belum ada akun ContainerGate di grup ini.</div>';
+
+        return `
+          <article class="bg-white rounded-xl border ${cardBorder} p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-base font-bold text-harbor-900">${escapeHtml(g.label)}</h3>
+                <span class="px-2 py-0.5 rounded border text-[11px] font-bold font-mono ${statusCls}">${escapeHtml(statusText)}</span>
+              </div>
+
+              <div class="grid grid-cols-7 gap-1" title="P = Pagi, M = Malam, O = Off">${weekStrip}</div>
+
+              <div class="space-y-1">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Anggota di jadwalbsi.rilah.site</div>
+                <div class="flex flex-wrap gap-1">${jadwalMembersHtml}</div>
+              </div>
+
+              <div class="space-y-1.5 pt-2 border-t border-slate-100">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Akun ContainerGate (${(g.assignedUsers || []).length})</div>
+                <div class="space-y-1.5">${assignedUsersHtml}</div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-create-user-group="${escapeHtml(g.id)}"
+              class="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-cargo-600 text-cargo-600 hover:bg-orange-50 text-xs font-bold transition-colors"
+            >+ Buat Akun di ${escapeHtml(g.label)}</button>
+          </article>
+        `;
+      }).join('');
+    }
+
+    const allUsers = Array.isArray(data.allUsers) ? data.allUsers : [];
+    if (el.shiftAssignSection && el.shiftAssignList) {
+      el.shiftAssignSection.classList.toggle('hidden', allUsers.length === 0);
+      el.shiftAssignList.innerHTML = allUsers.map((u) => {
+        const isGuest = u.role === 'guest';
+        const autoNote = !u.isExplicit && u.autoGroup
+          ? `Cocok otomatis: ${shiftGroupLabel(u.autoGroup)}`
+          : (u.isExplicit ? `Diatur manual ke ${shiftGroupLabel(u.shiftGroup)}` : 'Belum terhubung ke grup');
+        return `
+          <div class="py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-bold text-sm text-slate-900">${escapeHtml(u.name || '-')}</span>
+                ${roleBadgeHtml(u.role)}
+              </div>
+              <div class="text-xs text-slate-500">
+                <span class="font-mono">${escapeHtml(u.email)}</span> &bull; ${escapeHtml(isGuest ? 'Selalu mode lihat saja' : autoNote)}
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${
+                isGuest
+                  ? '<span class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-500 text-xs font-semibold">Mode Tamu</span>'
+                  : `<select
+                      data-assign-shift-user="${escapeHtml(u.id)}"
+                      aria-label="Pilih grup shift untuk ${escapeHtml(u.name || u.email)}"
+                      class="min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white"
+                    >
+                      <option value="" ${u.shiftGroup === '' ? 'selected' : ''}>Otomatis${u.autoGroup ? ' (' + escapeHtml(shiftGroupLabel(u.autoGroup)) + ')' : ''}</option>
+                      <option value="grup_a" ${u.shiftGroup === 'grup_a' ? 'selected' : ''}>Grup A</option>
+                      <option value="grup_b" ${u.shiftGroup === 'grup_b' ? 'selected' : ''}>Grup B</option>
+                      <option value="grup_c" ${u.shiftGroup === 'grup_c' ? 'selected' : ''}>Grup C</option>
+                    </select>`
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  async function loadShiftGroups(forceRefresh = false, silent = false) {
+    if (!silent && el.shiftsLoadingState) {
+      el.shiftsLoadingState.classList.remove('hidden');
+      if (el.shiftsErrorState) el.shiftsErrorState.classList.add('hidden');
+      if (el.shiftGroupsGrid) el.shiftGroupsGrid.innerHTML = '';
+      if (el.shiftAssignSection) el.shiftAssignSection.classList.add('hidden');
+    }
+    try {
+      const q = forceRefresh ? '?refresh=1' : '';
+      const data = await apiFetch(`/api/admin/shift-groups${q}`, { method: 'GET' });
+      state.shiftGroupsData = data;
+      syncShiftGroupDropdownOptions();
+      if (!silent && el.shiftsLoadingState) el.shiftsLoadingState.classList.add('hidden');
+      renderShiftGroups();
+      if (state.users.length) renderUsers();
+    } catch (err) {
+      if (!silent) {
+        if (el.shiftsLoadingState) el.shiftsLoadingState.classList.add('hidden');
+        if (el.shiftsErrorMsg) el.shiftsErrorMsg.textContent = err.message || 'Gagal memuat grup shift.';
+        if (el.shiftsErrorState) el.shiftsErrorState.classList.remove('hidden');
+      }
+    }
+  }
+
   function switchAdminTab(tab) {
     state.activeTab = tab;
     const isAcc = tab === 'accounts';
+    const isShifts = tab === 'shifts';
     const isRecap = tab === 'recap';
     const isTrash = tab === 'trash';
     const isLogs = tab === 'logs';
     el.accountsPanel.classList.toggle('hidden', !isAcc);
+    if (el.shiftsPanel) el.shiftsPanel.classList.toggle('hidden', !isShifts);
     el.recapPanel.classList.toggle('hidden', !isRecap);
     if (el.trashPanel) el.trashPanel.classList.toggle('hidden', !isTrash);
     if (el.logsPanel) el.logsPanel.classList.toggle('hidden', !isLogs);
@@ -922,11 +1167,14 @@
     const activeCls = 'min-h-[42px] rounded-lg bg-harbor-900 text-white text-xs sm:text-sm font-bold transition-colors';
     const idleCls = 'min-h-[42px] rounded-lg bg-transparent text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors';
     el.tabAccountsBtn.className = isAcc ? activeCls : idleCls;
+    if (el.tabShiftsBtn) el.tabShiftsBtn.className = isShifts ? activeCls : idleCls;
     el.tabRecapBtn.className = isRecap ? activeCls : idleCls;
     if (el.tabTrashBtn) el.tabTrashBtn.className = isTrash ? activeCls : idleCls;
     if (el.tabLogsBtn) el.tabLogsBtn.className = isLogs ? activeCls : idleCls;
 
-    if (isRecap && !state.recap) {
+    if (isShifts) {
+      loadShiftGroups(false, false);
+    } else if (isRecap && !state.recap) {
       applyRecapPreset('this_month');
     } else if (isTrash) {
       loadTrash();
@@ -941,6 +1189,7 @@
     el.adminIdentityText.textContent = `${state.record?.name || 'Admin'} (${state.record?.email || ''})`;
     switchAdminTab('accounts');
     loadUsers();
+    loadShiftGroups(false, true);
   }
 
   function setUserFormFeedback(isOk, msg) {
@@ -954,12 +1203,17 @@
       : 'rounded-lg px-3.5 py-2.5 text-xs font-medium bg-red-50 text-red-800 border border-red-200';
   }
 
-  function openUserModal(user = null) {
+  function openUserModal(user = null, presetShiftGroup = '') {
     state.editingUserId = user ? user.id : null;
     setUserFormFeedback(false, '');
+    syncShiftGroupDropdownOptions();
     el.uName.value = user ? (user.name || '') : '';
     el.uEmail.value = user ? (user.email || '') : '';
     el.uRole.value = user ? String(user.role || 'officer').toLowerCase() : 'officer';
+    if (el.uShiftGroup) {
+      el.uShiftGroup.value = user ? String(user.shiftGroup || '').toLowerCase() : String(presetShiftGroup || '').toLowerCase();
+    }
+    syncShiftGroupFieldByRole();
     el.uPass.value = '';
     el.uPass.type = 'password';
     el.uAdminPass.value = '';
@@ -971,7 +1225,8 @@
       el.uPass.placeholder = 'Kosongkan jika tidak mengubah sandi';
       el.userModalSubmitBtn.textContent = 'Simpan Perubahan';
     } else {
-      el.userModalTitle.textContent = 'Tambah Akun Baru';
+      const grpSuffix = presetShiftGroup ? ` (${shiftGroupLabel(presetShiftGroup)})` : '';
+      el.userModalTitle.textContent = `Tambah Akun Baru${grpSuffix}`;
       el.uPassLabel.textContent = 'Kata Sandi Awal (wajib, min. 8 karakter)';
       el.uPass.placeholder = 'Minimal 8 karakter';
       el.userModalSubmitBtn.textContent = 'Buat Akun';
@@ -1014,10 +1269,18 @@
       return;
     }
 
+    const createGroupBtn = e.target.closest('[data-create-user-group]');
+    if (createGroupBtn) {
+      const grp = createGroupBtn.getAttribute('data-create-user-group') || '';
+      openUserModal(null, grp);
+      return;
+    }
+
     const editBtn = e.target.closest('[data-edit-user]');
     if (editBtn) {
       const uid = editBtn.getAttribute('data-edit-user');
-      const user = state.users.find((u) => u.id === uid);
+      const user = state.users.find((u) => u.id === uid)
+        || (state.shiftGroupsData?.allUsers || []).find((u) => u.id === uid);
       if (user) openUserModal(user);
       return;
     }
@@ -1084,6 +1347,33 @@
   });
 
   el.tabAccountsBtn.addEventListener('click', () => switchAdminTab('accounts'));
+  if (el.tabShiftsBtn) el.tabShiftsBtn.addEventListener('click', () => switchAdminTab('shifts'));
+  if (el.refreshShiftsBtn) el.refreshShiftsBtn.addEventListener('click', () => loadShiftGroups(true, false));
+  if (el.shiftsRetryBtn) el.shiftsRetryBtn.addEventListener('click', () => loadShiftGroups(true, false));
+  if (el.uRole) el.uRole.addEventListener('change', syncShiftGroupFieldByRole);
+  if (el.shiftAssignList) {
+    el.shiftAssignList.addEventListener('change', async (e) => {
+      const sel = e.target.closest('[data-assign-shift-user]');
+      if (!sel) return;
+      const userId = sel.getAttribute('data-assign-shift-user');
+      const shiftGroup = sel.value;
+      sel.disabled = true;
+      try {
+        const res = await apiFetch('/api/admin/shift-groups/assign', {
+          method: 'POST',
+          body: JSON.stringify({ userId, shiftGroup }),
+        });
+        const label = shiftGroup ? shiftGroupLabel(shiftGroup) : 'Otomatis';
+        showToast(`${res.record?.name || 'Akun'} ditempatkan ke ${label}.`);
+        await Promise.all([loadShiftGroups(false, true), loadUsers()]);
+      } catch (err) {
+        showToast(err.message || 'Gagal memindahkan grup shift.');
+        await loadShiftGroups(false, true);
+      } finally {
+        sel.disabled = false;
+      }
+    });
+  }
   el.tabRecapBtn.addEventListener('click', () => switchAdminTab('recap'));
   if (el.tabTrashBtn) el.tabTrashBtn.addEventListener('click', () => switchAdminTab('trash'));
   if (el.tabLogsBtn) el.tabLogsBtn.addEventListener('click', () => switchAdminTab('logs'));
@@ -1240,6 +1530,7 @@
     const name = el.uName.value.trim();
     const email = el.uEmail.value.trim();
     const role = el.uRole.value;
+    const shiftGroup = role === 'guest' ? '' : (el.uShiftGroup ? el.uShiftGroup.value : '');
     const pass = el.uPass.value;
     const adminPassword = el.uAdminPass.value;
 
@@ -1273,6 +1564,7 @@
             name,
             email,
             role,
+            shiftGroup,
             newPassword: pass,
           }),
         });
@@ -1290,13 +1582,15 @@
             name,
             email,
             role,
+            shiftGroup,
             password: pass,
           }),
         });
         closeUserModal();
-        showToast(`Akun baru ${name} berhasil dibuat.`);
+        const grpNote = shiftGroup ? ` di ${shiftGroupLabel(shiftGroup)}` : '';
+        showToast(`Akun baru ${name} berhasil dibuat${grpNote}.`);
       }
-      await loadUsers();
+      await Promise.all([loadUsers(), loadShiftGroups(false, true)]);
     } catch (err) {
       setUserFormFeedback(false, err.message || 'Gagal menyimpan perubahan akun.');
     } finally {

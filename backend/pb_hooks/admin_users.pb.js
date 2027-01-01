@@ -22,6 +22,7 @@ routerAdd(
         email: rec.email(),
         name: rec.getString("name"),
         role: rec.getString("role") || "officer",
+        shiftGroup: String(rec.getString("shift_group") || "").trim().toLowerCase(),
         created: rec.getString("created"),
         updated: rec.getString("updated"),
       });
@@ -61,6 +62,7 @@ routerAdd(
       email: "",
       password: "",
       role: "officer",
+      shiftGroup: "",
     });
     e.bindBody(body);
 
@@ -69,7 +71,9 @@ routerAdd(
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
     const role = String(body.role || "officer").trim().toLowerCase();
+    const shiftGroup = String(body.shiftGroup || "").trim().toLowerCase();
     const allowedRoles = ["officer", "planner", "admin", "guest"];
+    const allowedGroups = ["", "grup_a", "grup_b", "grup_c"];
 
     if (!adminPassword || !authRecord.validatePassword(adminPassword)) {
       return e.json(400, { message: "Kata sandi Admin Anda tidak cocok." });
@@ -85,6 +89,9 @@ routerAdd(
     }
     if (allowedRoles.indexOf(role) === -1) {
       return e.json(400, { message: "Peran tidak valid. Pilih officer, planner, admin, atau guest." });
+    }
+    if (allowedGroups.indexOf(shiftGroup) === -1) {
+      return e.json(400, { message: "Grup shift tidak valid. Pilih Otomatis, Grup A, Grup B, atau Grup C." });
     }
 
     try {
@@ -102,6 +109,7 @@ routerAdd(
     record.setPassword(password);
     record.set("name", name);
     record.set("role", role);
+    record.set("shift_group", role === "guest" ? "" : shiftGroup);
     record.setVerified(true);
 
     try {
@@ -116,6 +124,7 @@ routerAdd(
         email: record.email(),
         name: record.getString("name"),
         role: record.getString("role") || "officer",
+        shiftGroup: String(record.getString("shift_group") || "").trim().toLowerCase(),
         created: record.getString("created"),
         updated: record.getString("updated"),
       },
@@ -150,6 +159,7 @@ routerAdd(
       name: "",
       email: "",
       role: "",
+      shiftGroup: "__UNCHANGED__",
       newPassword: "",
     });
     e.bindBody(body);
@@ -158,8 +168,10 @@ routerAdd(
     const name = String(body.name || "").trim();
     const email = String(body.email || "").trim().toLowerCase();
     const role = String(body.role || "").trim().toLowerCase();
+    const rawShiftGroup = String(body.shiftGroup === undefined || body.shiftGroup === null ? "__UNCHANGED__" : body.shiftGroup).trim().toLowerCase();
     const newPassword = String(body.newPassword || "");
     const allowedRoles = ["officer", "planner", "admin", "guest"];
+    const allowedGroups = ["", "grup_a", "grup_b", "grup_c"];
 
     if (!adminPassword || !authRecord.validatePassword(adminPassword)) {
       return e.json(400, { message: "Kata sandi Admin Anda tidak cocok." });
@@ -204,6 +216,14 @@ routerAdd(
       target.set("role", role);
     }
 
+    if (rawShiftGroup !== "__unchanged__") {
+      if (allowedGroups.indexOf(rawShiftGroup) === -1) {
+        return e.json(400, { message: "Grup shift tidak valid. Pilih Otomatis, Grup A, Grup B, atau Grup C." });
+      }
+      const effectiveRole = role || String(target.getString("role") || "officer").toLowerCase();
+      target.set("shift_group", effectiveRole === "guest" ? "" : rawShiftGroup);
+    }
+
     if (newPassword) {
       if (newPassword.length < 8) {
         return e.json(400, { message: "Kata sandi baru minimal 8 karakter." });
@@ -223,6 +243,7 @@ routerAdd(
         email: target.email(),
         name: target.getString("name"),
         role: target.getString("role") || "officer",
+        shiftGroup: String(target.getString("shift_group") || "").trim().toLowerCase(),
         created: target.getString("created"),
         updated: target.getString("updated"),
       },
@@ -544,6 +565,355 @@ routerAdd(
       summary: summary,
       byShift: byShift,
       rows: rows,
+    });
+  },
+  $apis.requireAuth("users")
+);
+
+// 6. Shift Groups Overview synced with jadwalbsi.rilah.site (Admin only)
+routerAdd(
+  "GET",
+  "/api/admin/shift-groups",
+  (e) => {
+    const authRecord = e.auth;
+    if (!authRecord) {
+      return e.json(401, { message: "Harus masuk terlebih dahulu." });
+    }
+    if (String(authRecord.getString("role") || "").toLowerCase() !== "admin") {
+      return e.json(403, { message: "Akses ditolak. Khusus akun dengan peran Admin." });
+    }
+
+    const supaUrl = String(
+      $os.getenv("JADWALBSI_SUPABASE_URL") || "https://qkkydaweeginfmyjfooj.supabase.co"
+    ).trim().replace(/\/+$/, "");
+    const supaKey = String($os.getenv("JADWALBSI_SUPABASE_KEY") || "").trim();
+    const forceRefresh = String(e.request.url.query().get("refresh") || "") === "1";
+    const CACHE_TTL_MS = 120 * 1000;
+
+    function formatWibDate(epochMs) {
+      const d = new Date(epochMs + 7 * 3600 * 1000);
+      return (
+        d.getUTCFullYear() +
+        "-" +
+        String(d.getUTCMonth() + 1).padStart(2, "0") +
+        "-" +
+        String(d.getUTCDate()).padStart(2, "0")
+      );
+    }
+
+    function expectedCycleStatus(groupId, ymd) {
+      const parts = String(ymd || "").split("-").map(Number);
+      if (parts.length !== 3) return "off";
+      const anchorMs = Date.UTC(2026, 11, 28); // 2026-12-28
+      const targetMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+      const diffDays = Math.round((targetMs - anchorMs) / 86400000);
+      const mod = ((diffDays % 6) + 6) % 6;
+      const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
+      if (groupId === "grup_a") return cycle[mod];
+      if (groupId === "grup_b") return cycle[(mod + 2) % 6];
+      if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+      return "off";
+    }
+
+    function statusMeta(raw) {
+      const s = String(raw || "").trim().toLowerCase();
+      if (s === "pagi") return { status: "pagi", shiftType: "PAGI", label: "PAGI (08:00-20:00)", jam: "08:00-20:00" };
+      if (s === "malam") return { status: "malam", shiftType: "MALAM", label: "MALAM (20:00-08:00)", jam: "20:00-08:00" };
+      return { status: "off", shiftType: "OFF", label: "OFF / Libur", jam: "-" };
+    }
+
+    function fetchWeekRows(offset) {
+      if (!supaKey) return { rows: [], fetchedAt: Date.now() };
+      const cacheKey = "jadwalbsi_week_" + String(offset);
+      const nowMs = Date.now();
+      if (!forceRefresh) {
+        const cached = $app.store().get(cacheKey);
+        if (cached && cached.fetchedAt && nowMs - cached.fetchedAt < CACHE_TTL_MS && Array.isArray(cached.rows)) {
+          return { rows: cached.rows, fetchedAt: cached.fetchedAt };
+        }
+      }
+      const res = $http.send({
+        url: supaUrl + "/rest/v1/rpc/jadwal_minggu_publik",
+        method: "POST",
+        headers: {
+          "apikey": supaKey,
+          "Authorization": "Bearer " + supaKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ p_geser: offset }),
+        timeout: 15,
+      });
+      if (res.statusCode < 200 || res.statusCode >= 300 || !Array.isArray(res.json)) {
+        return { rows: [], fetchedAt: nowMs };
+      }
+      const rows = res.json.map((r) => {
+        const m = statusMeta(r.status);
+        return {
+          tanggal: String(r.tanggal || "").trim(),
+          nama: String(r.nama || "").trim(),
+          status: m.status,
+          shiftType: m.shiftType,
+          label: m.label,
+          jam: m.jam,
+        };
+      });
+      $app.store().set(cacheKey, { rows: rows, fetchedAt: nowMs });
+      return { rows: rows, fetchedAt: nowMs };
+    }
+
+    const nowMs = Date.now();
+    const wibNow = new Date(nowMs + 7 * 3600 * 1000);
+    const today = formatWibDate(nowMs);
+    const yesterday = formatWibDate(nowMs - 86400000);
+    const currentHourWib = wibNow.getUTCHours();
+    const currentShiftType = currentHourWib >= 8 && currentHourWib < 20 ? "PAGI" : "MALAM";
+    const activeShiftDate = currentHourWib < 8 ? yesterday : today;
+
+    let weekRows = [];
+    let fetchedAt = nowMs;
+    try {
+      const w0 = fetchWeekRows(0);
+      weekRows = w0.rows.slice();
+      fetchedAt = w0.fetchedAt;
+    } catch (_) {}
+
+    let opRows = weekRows.slice();
+    if (!opRows.some((r) => r.tanggal === yesterday) && currentHourWib <= 8) {
+      try {
+        const prev = fetchWeekRows(-1).rows;
+        for (let i = 0; i < prev.length; i++) {
+          if (prev[i].tanggal === yesterday) opRows.push(prev[i]);
+        }
+      } catch (_) {}
+    }
+
+    const datesSet = {};
+    for (let i = 0; i < weekRows.length; i++) {
+      if (weekRows[i].tanggal) datesSet[weekRows[i].tanggal] = true;
+    }
+    const weekDates = Object.keys(datesSet).sort();
+
+    // Cluster jadwalbsi officers into grup_a, grup_b, grup_c by best match against canonical 6-day cycle
+    const byOfficer = {};
+    for (let i = 0; i < opRows.length; i++) {
+      const r = opRows[i];
+      if (!r.nama || !r.tanggal) continue;
+      if (!byOfficer[r.nama]) byOfficer[r.nama] = {};
+      byOfficer[r.nama][r.tanggal] = r.status;
+    }
+
+    const groupDefs = [
+      { id: "grup_a", label: "Grup A", jadwalMembers: [], dateCounts: {} },
+      { id: "grup_b", label: "Grup B", jadwalMembers: [], dateCounts: {} },
+      { id: "grup_c", label: "Grup C", jadwalMembers: [], dateCounts: {} },
+    ];
+    const groupById = { grup_a: groupDefs[0], grup_b: groupDefs[1], grup_c: groupDefs[2] };
+    const memberGroupMap = {};
+
+    const officerNames = Object.keys(byOfficer).sort((a, b) => a.localeCompare(b));
+    for (let i = 0; i < officerNames.length; i++) {
+      const oName = officerNames[i];
+      const map = byOfficer[oName];
+      const oDates = Object.keys(map);
+      let bestId = "grup_a";
+      let bestScore = -1;
+      const ids = ["grup_a", "grup_b", "grup_c"];
+      for (let g = 0; g < ids.length; g++) {
+        let score = 0;
+        for (let d = 0; d < oDates.length; d++) {
+          if (map[oDates[d]] === expectedCycleStatus(ids[g], oDates[d])) score++;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = ids[g];
+        }
+      }
+      groupById[bestId].jadwalMembers.push(oName);
+      memberGroupMap[oName.toLowerCase()] = bestId;
+      for (let d = 0; d < oDates.length; d++) {
+        const dt = oDates[d];
+        const st = map[dt];
+        if (!groupById[bestId].dateCounts[dt]) groupById[bestId].dateCounts[dt] = {};
+        groupById[bestId].dateCounts[dt][st] = (groupById[bestId].dateCounts[dt][st] || 0) + 1;
+      }
+    }
+
+    function resolveGroupDateStatus(groupObj, ymd) {
+      const counts = groupObj.dateCounts[ymd];
+      if (counts) {
+        let topStatus = "";
+        let topCount = -1;
+        const keys = Object.keys(counts);
+        for (let k = 0; k < keys.length; k++) {
+          if (counts[keys[k]] > topCount) {
+            topCount = counts[keys[k]];
+            topStatus = keys[k];
+          }
+        }
+        if (topStatus) return statusMeta(topStatus);
+      }
+      return statusMeta(expectedCycleStatus(groupObj.id, ymd));
+    }
+
+    // Match ContainerGate users to groups (explicit shift_group overrides auto name-match)
+    const userRecords = $app.findAllRecords("users");
+    const assignedByGroup = { grup_a: [], grup_b: [], grup_c: [] };
+    const unassignedUsers = [];
+    const allUsers = [];
+
+    function findAutoGroupForName(uName) {
+      const q = String(uName || "").trim().toLowerCase();
+      if (!q) return "";
+      if (memberGroupMap[q]) return memberGroupMap[q];
+      const names = Object.keys(memberGroupMap);
+      for (let i = 0; i < names.length; i++) {
+        if (names[i].indexOf(q) !== -1 || q.indexOf(names[i]) !== -1) {
+          return memberGroupMap[names[i]];
+        }
+      }
+      return "";
+    }
+
+    for (let i = 0; i < userRecords.length; i++) {
+      const rec = userRecords[i];
+      const role = String(rec.getString("role") || "officer").trim().toLowerCase();
+      const uName = String(rec.getString("name") || "").trim();
+      const explicitGroup = String(rec.getString("shift_group") || "").trim().toLowerCase();
+      const validExplicit = (explicitGroup === "grup_a" || explicitGroup === "grup_b" || explicitGroup === "grup_c") ? explicitGroup : "";
+      const autoGroup = role === "guest" ? "" : findAutoGroupForName(uName);
+      const effectiveGroup = role === "guest" ? "" : (validExplicit || autoGroup);
+
+      const uItem = {
+        id: rec.id,
+        name: uName,
+        email: rec.email(),
+        role: role,
+        shiftGroup: validExplicit,
+        autoGroup: autoGroup,
+        effectiveGroup: effectiveGroup,
+        isExplicit: Boolean(validExplicit),
+      };
+      allUsers.push(uItem);
+
+      if (effectiveGroup && assignedByGroup[effectiveGroup]) {
+        assignedByGroup[effectiveGroup].push(uItem);
+      } else {
+        unassignedUsers.push(uItem);
+      }
+    }
+
+    const roleRank = { admin: 0, planner: 1, officer: 2, guest: 3 };
+    function sortUsers(arr) {
+      arr.sort((a, b) => {
+        const ra = typeof roleRank[a.role] === "number" ? roleRank[a.role] : 9;
+        const rb = typeof roleRank[b.role] === "number" ? roleRank[b.role] : 9;
+        if (ra !== rb) return ra - rb;
+        return String(a.name || a.email).localeCompare(String(b.name || b.email));
+      });
+    }
+    sortUsers(allUsers);
+    sortUsers(unassignedUsers);
+
+    const groupsPayload = groupDefs.map((g) => {
+      sortUsers(assignedByGroup[g.id]);
+      const activeMeta = resolveGroupDateStatus(g, activeShiftDate);
+      const todayMeta = resolveGroupDateStatus(g, today);
+      const schedule = weekDates.map((dt) => {
+        const m = resolveGroupDateStatus(g, dt);
+        return {
+          tanggal: dt,
+          status: m.status,
+          shiftType: m.shiftType,
+          label: m.label,
+        };
+      });
+      return {
+        id: g.id,
+        label: g.label,
+        isOnDutyNow: activeMeta.shiftType === currentShiftType,
+        activeShiftType: activeMeta.shiftType,
+        activeLabel: activeMeta.label,
+        todayShiftType: todayMeta.shiftType,
+        todayLabel: todayMeta.label,
+        jadwalMembers: g.jadwalMembers,
+        assignedUsers: assignedByGroup[g.id],
+        weekSchedule: schedule,
+      };
+    });
+
+    return e.json(200, {
+      source: "jadwalbsi.rilah.site",
+      today: today,
+      activeShiftDate: activeShiftDate,
+      currentShiftType: currentShiftType,
+      weekStart: weekDates.length > 0 ? weekDates[0] : "",
+      weekEnd: weekDates.length > 0 ? weekDates[weekDates.length - 1] : "",
+      groups: groupsPayload,
+      unassignedUsers: unassignedUsers,
+      allUsers: allUsers,
+      fetchedAt: new Date(fetchedAt).toISOString(),
+    });
+  },
+  $apis.requireAuth("users")
+);
+
+// 7. Quick-assign a user to a shift group (Admin only)
+routerAdd(
+  "POST",
+  "/api/admin/shift-groups/assign",
+  (e) => {
+    const authRecord = e.auth;
+    if (!authRecord) {
+      return e.json(401, { message: "Harus masuk terlebih dahulu." });
+    }
+    if (String(authRecord.getString("role") || "").toLowerCase() !== "admin") {
+      return e.json(403, { message: "Akses ditolak. Khusus akun dengan peran Admin." });
+    }
+
+    const body = new DynamicModel({
+      userId: "",
+      shiftGroup: "",
+    });
+    e.bindBody(body);
+
+    const userId = String(body.userId || "").trim();
+    const shiftGroup = String(body.shiftGroup || "").trim().toLowerCase();
+    const allowedGroups = ["", "grup_a", "grup_b", "grup_c"];
+
+    if (!userId) {
+      return e.json(400, { message: "ID akun wajib diisi." });
+    }
+    if (allowedGroups.indexOf(shiftGroup) === -1) {
+      return e.json(400, { message: "Grup shift tidak valid. Pilih Otomatis, Grup A, Grup B, atau Grup C." });
+    }
+
+    let target;
+    try {
+      target = $app.findRecordById("users", userId);
+    } catch (_) {
+      return e.json(404, { message: "Akun tidak ditemukan." });
+    }
+
+    const role = String(target.getString("role") || "officer").trim().toLowerCase();
+    if (role === "guest" && shiftGroup !== "") {
+      return e.json(400, { message: "Akun Tamu (Guest) selalu mode lihat saja dan tidak perlu grup shift." });
+    }
+
+    target.set("shift_group", shiftGroup);
+    try {
+      $app.save(target);
+    } catch (err) {
+      return e.json(400, { message: "Gagal menyimpan grup shift: " + String(err) });
+    }
+
+    return e.json(200, {
+      record: {
+        id: target.id,
+        name: target.getString("name"),
+        email: target.email(),
+        role: role,
+        shiftGroup: shiftGroup,
+      },
     });
   },
   $apis.requireAuth("users")

@@ -23,6 +23,81 @@ routerAdd(
     const forceRefresh = String(e.request.url.query().get("refresh") || "") === "1";
 
     const CACHE_TTL_MS = 120 * 1000;
+    const GROUP_LABELS = { grup_a: "Grup A", grup_b: "Grup B", grup_c: "Grup C" };
+
+    function statusMeta(raw) {
+      const s = String(raw || "").trim().toLowerCase();
+      if (s === "pagi") return { status: "pagi", shiftType: "PAGI", label: "PAGI (08:00-20:00)", jam: "08:00-20:00" };
+      if (s === "malam") return { status: "malam", shiftType: "MALAM", label: "MALAM (20:00-08:00)", jam: "20:00-08:00" };
+      return { status: "off", shiftType: "OFF", label: "OFF / Libur", jam: "-" };
+    }
+
+    function expectedCycleStatus(groupId, ymd) {
+      const parts = String(ymd || "").split("-").map(Number);
+      if (parts.length !== 3) return "off";
+      const anchorMs = Date.UTC(2026, 11, 28); // 2026-12-28
+      const targetMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+      const diffDays = Math.round((targetMs - anchorMs) / 86400000);
+      const mod = ((diffDays % 6) + 6) % 6;
+      const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
+      if (groupId === "grup_a") return cycle[mod];
+      if (groupId === "grup_b") return cycle[(mod + 2) % 6];
+      if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+      return "off";
+    }
+
+    function buildGroupDateCounts(rows) {
+      const byOfficer = {};
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r.nama || !r.tanggal) continue;
+        if (!byOfficer[r.nama]) byOfficer[r.nama] = {};
+        byOfficer[r.nama][r.tanggal] = r.status;
+      }
+      const groupDateCounts = { grup_a: {}, grup_b: {}, grup_c: {} };
+      const names = Object.keys(byOfficer);
+      const ids = ["grup_a", "grup_b", "grup_c"];
+      for (let i = 0; i < names.length; i++) {
+        const map = byOfficer[names[i]];
+        const oDates = Object.keys(map);
+        let bestId = "grup_a";
+        let bestScore = -1;
+        for (let g = 0; g < ids.length; g++) {
+          let score = 0;
+          for (let d = 0; d < oDates.length; d++) {
+            if (map[oDates[d]] === expectedCycleStatus(ids[g], oDates[d])) score++;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestId = ids[g];
+          }
+        }
+        for (let d = 0; d < oDates.length; d++) {
+          const dt = oDates[d];
+          const st = map[dt];
+          if (!groupDateCounts[bestId][dt]) groupDateCounts[bestId][dt] = {};
+          groupDateCounts[bestId][dt][st] = (groupDateCounts[bestId][dt][st] || 0) + 1;
+        }
+      }
+      return groupDateCounts;
+    }
+
+    function resolveGroupStatusForDate(groupDateCounts, groupId, ymd) {
+      const counts = groupDateCounts[groupId] ? groupDateCounts[groupId][ymd] : null;
+      if (counts) {
+        let topStatus = "";
+        let topCount = -1;
+        const keys = Object.keys(counts);
+        for (let k = 0; k < keys.length; k++) {
+          if (counts[keys[k]] > topCount) {
+            topCount = counts[keys[k]];
+            topStatus = keys[k];
+          }
+        }
+        if (topStatus) return statusMeta(topStatus);
+      }
+      return statusMeta(expectedCycleStatus(groupId, ymd));
+    }
 
     function fetchWeekRows(offset) {
       const cacheKey = "jadwalbsi_week_" + String(offset);
@@ -52,26 +127,14 @@ routerAdd(
 
       const parsed = Array.isArray(res.json) ? res.json : [];
       const rows = parsed.map((r) => {
-        const rawStatus = String(r.status || "").trim().toLowerCase();
-        let shiftType = "OFF";
-        let label = "OFF / Libur";
-        let jam = "-";
-        if (rawStatus === "pagi") {
-          shiftType = "PAGI";
-          label = "PAGI (08:00-20:00)";
-          jam = "08:00-20:00";
-        } else if (rawStatus === "malam") {
-          shiftType = "MALAM";
-          label = "MALAM (20:00-08:00)";
-          jam = "20:00-08:00";
-        }
+        const m = statusMeta(r.status);
         return {
           tanggal: String(r.tanggal || "").trim(),
           nama: String(r.nama || "").trim(),
-          status: rawStatus || "off",
-          shiftType: shiftType,
-          label: label,
-          jam: jam,
+          status: m.status,
+          shiftType: m.shiftType,
+          label: m.label,
+          jam: m.jam,
         };
       });
 
@@ -144,31 +207,80 @@ routerAdd(
       }
     }
 
-    // Match logged-in officer account name strictly (never let client query param impersonate another officer)
+    const combinedRowsForGroups = operationalRows.concat(allWeek);
+    const groupDateCounts = buildGroupDateCounts(combinedRowsForGroups);
+
     const authName = String(authRecord.getString("name") || "").trim();
     const userRole = String(authRecord.getString("role") || "officer").trim().toLowerCase();
-    const candidateQueries = [];
-    if (authName) {
-      candidateQueries.push(authName);
-    } else if (requestedName) {
-      candidateQueries.push(requestedName);
+    const rawShiftGroup = String(authRecord.getString("shift_group") || "").trim().toLowerCase();
+    const assignedShiftGroup = (rawShiftGroup === "grup_a" || rawShiftGroup === "grup_b" || rawShiftGroup === "grup_c")
+      ? rawShiftGroup
+      : "";
+
+    const dates = Array.from(new Set(allWeek.map((r) => r.tanggal).filter(Boolean))).sort();
+    const opDates = Array.from(new Set(operationalRows.map((r) => r.tanggal).filter(Boolean))).sort();
+    if (opDates.indexOf(today) === -1) opDates.push(today);
+    if (opDates.indexOf(activeShiftDate) === -1) opDates.push(activeShiftDate);
+    if (opDates.indexOf(yesterday) === -1) opDates.push(yesterday);
+
+    let matchedName = "";
+    let isMatchedInSchedule = false;
+    let myWeek = [];
+    let todayEntry = null;
+    let activeEntry = null;
+
+    // Effective operational rows for evaluating the current user
+    let userOperationalRows = operationalRows;
+
+    if (assignedShiftGroup && userRole !== "guest") {
+      matchedName = authName || String(authRecord.email() || "Petugas");
+      isMatchedInSchedule = true;
+      myWeek = dates.map((dt) => {
+        const m = resolveGroupStatusForDate(groupDateCounts, assignedShiftGroup, dt);
+        return {
+          tanggal: dt,
+          nama: matchedName,
+          status: m.status,
+          shiftType: m.shiftType,
+          label: m.label,
+          jam: m.jam,
+        };
+      });
+      userOperationalRows = opDates.map((dt) => {
+        const m = resolveGroupStatusForDate(groupDateCounts, assignedShiftGroup, dt);
+        return {
+          tanggal: dt,
+          nama: matchedName,
+          status: m.status,
+          shiftType: m.shiftType,
+          label: m.label,
+          jam: m.jam,
+        };
+      });
+      todayEntry = userOperationalRows.find((r) => r.tanggal === today) || null;
+      activeEntry = userOperationalRows.find((r) => r.tanggal === activeShiftDate) || null;
+    } else {
+      const candidateQueries = [];
+      if (authName) {
+        candidateQueries.push(authName);
+      } else if (requestedName) {
+        candidateQueries.push(requestedName);
+      }
+      matchedName = matchOfficerName(operationalRows.length > 0 ? operationalRows : allWeek, candidateQueries);
+      isMatchedInSchedule = Boolean(matchedName);
+
+      myWeek = matchedName
+        ? allWeek
+            .filter((r) => r.nama.toLowerCase() === matchedName.toLowerCase())
+            .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
+        : [];
+      todayEntry = matchedName
+        ? operationalRows.find((r) => r.nama.toLowerCase() === matchedName.toLowerCase() && r.tanggal === today) || null
+        : null;
+      activeEntry = matchedName
+        ? operationalRows.find((r) => r.nama.toLowerCase() === matchedName.toLowerCase() && r.tanggal === activeShiftDate) || null
+        : null;
     }
-
-    const matchedName = matchOfficerName(operationalRows.length > 0 ? operationalRows : allWeek, candidateQueries);
-    const isMatchedInSchedule = Boolean(matchedName);
-
-    const myWeek = matchedName
-      ? allWeek
-          .filter((r) => r.nama.toLowerCase() === matchedName.toLowerCase())
-          .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
-      : [];
-
-    const todayEntry = matchedName
-      ? operationalRows.find((r) => r.nama.toLowerCase() === matchedName.toLowerCase() && r.tanggal === today) || null
-      : null;
-    const activeEntry = matchedName
-      ? operationalRows.find((r) => r.nama.toLowerCase() === matchedName.toLowerCase() && r.tanggal === activeShiftDate) || null
-      : null;
 
     // Grace period windows: +/-30 minutes around 08:00 (07:30-08:29) and 20:00 (19:30-20:29) WIB
     let inGracePeriod = false;
@@ -176,36 +288,53 @@ routerAdd(
     const allowedWindows = [{ date: activeShiftDate, shiftType: currentShiftType }];
 
     if (minutesOfDay >= 450 && minutesOfDay < 510) {
-      // 07:30 - 08:29 WIB: allow both outgoing MALAM (yesterday) and incoming PAGI (today)
       inGracePeriod = true;
       graceLabel = "Masa tenggang ganti shift (07:30-08:30 WIB)";
       allowedWindows.push({ date: yesterday, shiftType: "MALAM" });
       allowedWindows.push({ date: today, shiftType: "PAGI" });
     } else if (minutesOfDay >= 1170 && minutesOfDay < 1230) {
-      // 19:30 - 20:29 WIB: allow both outgoing PAGI (today) and incoming MALAM (today)
       inGracePeriod = true;
       graceLabel = "Masa tenggang ganti shift (19:30-20:30 WIB)";
       allowedWindows.push({ date: today, shiftType: "PAGI" });
       allowedWindows.push({ date: today, shiftType: "MALAM" });
     }
 
+    // Active shift officers: jadwalbsi officers + explicitly group-assigned ContainerGate accounts on active group
     const activeShiftOfficersMap = {};
     for (let i = 0; i < operationalRows.length; i++) {
       const row = operationalRows[i];
       if (row.tanggal === activeShiftDate && row.shiftType === currentShiftType && row.nama) {
-        activeShiftOfficersMap[row.nama] = true;
+        activeShiftOfficersMap[row.nama.toLowerCase()] = row.nama;
       }
     }
-    const activeShiftOfficers = Object.keys(activeShiftOfficersMap);
+    try {
+      const allUsers = $app.findAllRecords("users");
+      for (let i = 0; i < allUsers.length; i++) {
+        const u = allUsers[i];
+        const uRole = String(u.getString("role") || "").trim().toLowerCase();
+        if (uRole === "guest") continue;
+        const uGroup = String(u.getString("shift_group") || "").trim().toLowerCase();
+        if (uGroup !== "grup_a" && uGroup !== "grup_b" && uGroup !== "grup_c") continue;
+        const gMeta = resolveGroupStatusForDate(groupDateCounts, uGroup, activeShiftDate);
+        const uName = String(u.getString("name") || "").trim();
+        if (gMeta.shiftType === currentShiftType && uName) {
+          if (!activeShiftOfficersMap[uName.toLowerCase()]) {
+            activeShiftOfficersMap[uName.toLowerCase()] = uName;
+          }
+        }
+      }
+    } catch (_) {}
 
-    const isUserOnActiveShift = isMatchedInSchedule && operationalRows.some(
+    const activeShiftOfficers = Object.keys(activeShiftOfficersMap).map((k) => activeShiftOfficersMap[k]);
+
+    const isUserOnActiveShift = isMatchedInSchedule && userOperationalRows.some(
       (r) =>
         r.nama.toLowerCase() === matchedName.toLowerCase() &&
         r.tanggal === activeShiftDate &&
         r.shiftType === currentShiftType
     );
 
-    const isUserInGraceWindow = !isUserOnActiveShift && inGracePeriod && isMatchedInSchedule && operationalRows.some(
+    const isUserInGraceWindow = !isUserOnActiveShift && inGracePeriod && isMatchedInSchedule && userOperationalRows.some(
       (r) => {
         if (r.nama.toLowerCase() !== matchedName.toLowerCase()) return false;
         for (let w = 0; w < allowedWindows.length; w++) {
@@ -242,7 +371,9 @@ routerAdd(
         currentShiftType: currentShiftType,
         graceLabel: graceLabel,
         scheduledOfficers: activeShiftOfficers,
-        message: "Anda terjadwal pada shift " + currentShiftType + " saat ini.",
+        message: assignedShiftGroup
+          ? "Anda terjadwal pada shift " + currentShiftType + " (" + GROUP_LABELS[assignedShiftGroup] + ")."
+          : "Anda terjadwal pada shift " + currentShiftType + " saat ini.",
       };
     } else if (isUserInGraceWindow) {
       scanPermission = {
@@ -296,12 +427,11 @@ routerAdd(
       };
     }
 
-    const dates = Array.from(new Set(allWeek.map((r) => r.tanggal).filter(Boolean))).sort();
     const weekStart = dates.length > 0 ? dates[0] : "";
     const weekEnd = dates.length > 0 ? dates[dates.length - 1] : "";
 
-    // Include yesterday's entries when needed so Android offline cache can evaluate morning handover across Monday 00:00-08:30
-    const mergedAllWeek = allWeek.slice();
+    // Merge operational rows + inject assigned user's group rows so Android ShiftScanGuard works seamlessly offline/online
+    let mergedAllWeek = allWeek.slice();
     if (weekOffset === 0) {
       const existingKeys = {};
       for (let i = 0; i < mergedAllWeek.length; i++) {
@@ -312,6 +442,21 @@ routerAdd(
         if (!existingKeys[k]) {
           mergedAllWeek.push(operationalRows[i]);
           existingKeys[k] = true;
+        }
+      }
+    }
+
+    if (assignedShiftGroup && matchedName && userRole !== "guest") {
+      const targetLower = matchedName.toLowerCase();
+      mergedAllWeek = mergedAllWeek.filter((r) => r.nama.toLowerCase() !== targetLower);
+      const injectedKeys = {};
+      const combinedUserRows = myWeek.concat(userOperationalRows);
+      for (let i = 0; i < combinedUserRows.length; i++) {
+        const ur = combinedUserRows[i];
+        const k = ur.tanggal + "|" + targetLower;
+        if (!injectedKeys[k]) {
+          mergedAllWeek.push(ur);
+          injectedKeys[k] = true;
         }
       }
     }
@@ -327,6 +472,8 @@ routerAdd(
       currentHourWib: currentHourWib,
       currentMinuteWib: currentMinuteWib,
       userRole: userRole,
+      assignedShiftGroup: assignedShiftGroup,
+      assignedShiftGroupLabel: assignedShiftGroup ? GROUP_LABELS[assignedShiftGroup] : "",
       isMatchedInSchedule: isMatchedInSchedule,
       matchedName: matchedName || authName || "Petugas",
       todayEntry: todayEntry,
@@ -342,11 +489,7 @@ routerAdd(
   $apis.requireAuth("users")
 );
 
-// Server-side guard for Option 1:
-// - Admin & Superuser always allowed
-// - Evaluates against transaction's captured_at (so legitimately scanned offline records sync cleanly later)
-// - Allows +/-30 min grace period around 08:00 and 20:00 WIB
-// - Fails open if jadwalbsi.rilah.site is unreachable or schedule is empty
+// Server-side guard for Option 1 (honors explicit shift_group first, then falls back to name matching):
 onRecordCreateRequest((e) => {
   if (e.hasSuperuserAuth()) {
     return e.next();
@@ -378,6 +521,65 @@ onRecordCreateRequest((e) => {
     const m = String(d.getUTCMonth() + 1).padStart(2, "0");
     const day = String(d.getUTCDate()).padStart(2, "0");
     return y + "-" + m + "-" + day;
+  }
+
+  function expectedCycleStatus(groupId, ymd) {
+    const parts = String(ymd || "").split("-").map(Number);
+    if (parts.length !== 3) return "off";
+    const anchorMs = Date.UTC(2026, 11, 28);
+    const targetMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+    const diffDays = Math.round((targetMs - anchorMs) / 86400000);
+    const mod = ((diffDays % 6) + 6) % 6;
+    const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
+    if (groupId === "grup_a") return cycle[mod];
+    if (groupId === "grup_b") return cycle[(mod + 2) % 6];
+    if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+    return "off";
+  }
+
+  function resolveGroupShiftType(rows, groupId, ymd) {
+    const byOfficer = {};
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r.nama || !r.tanggal) continue;
+      if (!byOfficer[r.nama]) byOfficer[r.nama] = {};
+      byOfficer[r.nama][r.tanggal] = String(r.status || (r.shiftType === "PAGI" ? "pagi" : (r.shiftType === "MALAM" ? "malam" : "off"))).toLowerCase();
+    }
+    const counts = {};
+    const names = Object.keys(byOfficer);
+    const ids = ["grup_a", "grup_b", "grup_c"];
+    for (let i = 0; i < names.length; i++) {
+      const map = byOfficer[names[i]];
+      const oDates = Object.keys(map);
+      let bestId = "grup_a";
+      let bestScore = -1;
+      for (let g = 0; g < ids.length; g++) {
+        let score = 0;
+        for (let d = 0; d < oDates.length; d++) {
+          if (map[oDates[d]] === expectedCycleStatus(ids[g], oDates[d])) score++;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = ids[g];
+        }
+      }
+      if (bestId === groupId && map[ymd]) {
+        counts[map[ymd]] = (counts[map[ymd]] || 0) + 1;
+      }
+    }
+    let topStatus = "";
+    let topCount = -1;
+    const keys = Object.keys(counts);
+    for (let k = 0; k < keys.length; k++) {
+      if (counts[keys[k]] > topCount) {
+        topCount = counts[keys[k]];
+        topStatus = keys[k];
+      }
+    }
+    const finalStatus = topStatus || expectedCycleStatus(groupId, ymd);
+    if (finalStatus === "pagi") return "PAGI";
+    if (finalStatus === "malam") return "MALAM";
+    return "OFF";
   }
 
   function fetchWeekCached(offset) {
@@ -455,7 +657,6 @@ onRecordCreateRequest((e) => {
       if (prevRows) rows = rows.concat(prevRows);
     }
   } catch (_) {
-    // Fail open when jadwalbsi.rilah.site is unreachable
     return e.next();
   }
 
@@ -471,7 +672,6 @@ onRecordCreateRequest((e) => {
   }
   const activeOfficers = Object.keys(activeOfficersMap);
   if (activeOfficers.length === 0) {
-    // Fail open if no schedule published for this date
     return e.next();
   }
 
@@ -484,22 +684,32 @@ onRecordCreateRequest((e) => {
     allowedWindows.push({ date: dateStr, shiftType: "MALAM" });
   }
 
-  const authName = String(authRecord.getString("name") || "").trim().toLowerCase();
+  const assignedGroup = String(authRecord.getString("shift_group") || "").trim().toLowerCase();
   let allowed = false;
-  if (authName) {
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      const n = r.nama.toLowerCase();
-      if (!n) continue;
-      const nameMatch = n === authName || n.includes(authName) || authName.includes(n);
-      if (!nameMatch) continue;
-      for (let w = 0; w < allowedWindows.length; w++) {
-        if (r.tanggal === allowedWindows[w].date && r.shiftType === allowedWindows[w].shiftType) {
-          allowed = true;
-          break;
-        }
+  if (assignedGroup === "grup_a" || assignedGroup === "grup_b" || assignedGroup === "grup_c") {
+    for (let w = 0; w < allowedWindows.length; w++) {
+      if (resolveGroupShiftType(rows, assignedGroup, allowedWindows[w].date) === allowedWindows[w].shiftType) {
+        allowed = true;
+        break;
       }
-      if (allowed) break;
+    }
+  } else {
+    const authName = String(authRecord.getString("name") || "").trim().toLowerCase();
+    if (authName) {
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const n = r.nama.toLowerCase();
+        if (!n) continue;
+        const nameMatch = n === authName || n.includes(authName) || authName.includes(n);
+        if (!nameMatch) continue;
+        for (let w = 0; w < allowedWindows.length; w++) {
+          if (r.tanggal === allowedWindows[w].date && r.shiftType === allowedWindows[w].shiftType) {
+            allowed = true;
+            break;
+          }
+        }
+        if (allowed) break;
+      }
     }
   }
 
@@ -512,7 +722,7 @@ onRecordCreateRequest((e) => {
   return e.next();
 }, "gate_transactions");
 
-// Also enforce off-shift read-only for `officer` on updates & deletes (admin & planner stay permitted)
+// Enforce off-shift read-only for `officer` on updates & deletes (honors explicit shift_group first)
 onRecordUpdateRequest((e) => {
   if (e.hasSuperuserAuth() || !e.auth) return e.next();
   const role = String(e.auth.getString("role") || "officer").trim().toLowerCase();
@@ -528,6 +738,66 @@ onRecordUpdateRequest((e) => {
     const d = new Date(epochMs + 7 * 3600 * 1000);
     return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
   }
+
+  function expectedCycleStatus(groupId, ymd) {
+    const parts = String(ymd || "").split("-").map(Number);
+    if (parts.length !== 3) return "off";
+    const anchorMs = Date.UTC(2026, 11, 28);
+    const targetMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+    const diffDays = Math.round((targetMs - anchorMs) / 86400000);
+    const mod = ((diffDays % 6) + 6) % 6;
+    const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
+    if (groupId === "grup_a") return cycle[mod];
+    if (groupId === "grup_b") return cycle[(mod + 2) % 6];
+    if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+    return "off";
+  }
+
+  function resolveGroupShiftType(rows, groupId, ymd) {
+    const byOfficer = {};
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r.nama || !r.tanggal) continue;
+      if (!byOfficer[r.nama]) byOfficer[r.nama] = {};
+      byOfficer[r.nama][r.tanggal] = String(r.status || (r.shiftType === "PAGI" ? "pagi" : (r.shiftType === "MALAM" ? "malam" : "off"))).toLowerCase();
+    }
+    const counts = {};
+    const names = Object.keys(byOfficer);
+    const ids = ["grup_a", "grup_b", "grup_c"];
+    for (let i = 0; i < names.length; i++) {
+      const map = byOfficer[names[i]];
+      const oDates = Object.keys(map);
+      let bestId = "grup_a";
+      let bestScore = -1;
+      for (let g = 0; g < ids.length; g++) {
+        let score = 0;
+        for (let d = 0; d < oDates.length; d++) {
+          if (map[oDates[d]] === expectedCycleStatus(ids[g], oDates[d])) score++;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = ids[g];
+        }
+      }
+      if (bestId === groupId && map[ymd]) {
+        counts[map[ymd]] = (counts[map[ymd]] || 0) + 1;
+      }
+    }
+    let topStatus = "";
+    let topCount = -1;
+    const keys = Object.keys(counts);
+    for (let k = 0; k < keys.length; k++) {
+      if (counts[keys[k]] > topCount) {
+        topCount = counts[keys[k]];
+        topStatus = keys[k];
+      }
+    }
+    const finalStatus = topStatus || expectedCycleStatus(groupId, ymd);
+    if (finalStatus === "pagi") return "PAGI";
+    if (finalStatus === "malam") return "MALAM";
+    return "OFF";
+  }
+
   function fetchWeekCached(offset) {
     const cacheKey = "jadwalbsi_week_" + String(offset);
     const nowMs = Date.now();
@@ -548,6 +818,7 @@ onRecordUpdateRequest((e) => {
       return {
         tanggal: String(r.tanggal || "").trim(),
         nama: String(r.nama || "").trim(),
+        status: s || "off",
         shiftType: s === "pagi" ? "PAGI" : (s === "malam" ? "MALAM" : "OFF"),
       };
     });
@@ -593,20 +864,30 @@ onRecordUpdateRequest((e) => {
     allowedWindows.push({ date: dateStr, shiftType: "MALAM" });
   }
 
-  const authName = String(e.auth.getString("name") || "").trim().toLowerCase();
+  const assignedGroup = String(e.auth.getString("shift_group") || "").trim().toLowerCase();
   let allowed = false;
-  if (authName) {
-    for (let i = 0; i < rows.length; i++) {
-      const n = rows[i].nama.toLowerCase();
-      if (!n) continue;
-      if (n !== authName && !n.includes(authName) && !authName.includes(n)) continue;
-      for (let w = 0; w < allowedWindows.length; w++) {
-        if (rows[i].tanggal === allowedWindows[w].date && rows[i].shiftType === allowedWindows[w].shiftType) {
-          allowed = true;
-          break;
-        }
+  if (assignedGroup === "grup_a" || assignedGroup === "grup_b" || assignedGroup === "grup_c") {
+    for (let w = 0; w < allowedWindows.length; w++) {
+      if (resolveGroupShiftType(rows, assignedGroup, allowedWindows[w].date) === allowedWindows[w].shiftType) {
+        allowed = true;
+        break;
       }
-      if (allowed) break;
+    }
+  } else {
+    const authName = String(e.auth.getString("name") || "").trim().toLowerCase();
+    if (authName) {
+      for (let i = 0; i < rows.length; i++) {
+        const n = rows[i].nama.toLowerCase();
+        if (!n) continue;
+        if (n !== authName && !n.includes(authName) && !authName.includes(n)) continue;
+        for (let w = 0; w < allowedWindows.length; w++) {
+          if (rows[i].tanggal === allowedWindows[w].date && rows[i].shiftType === allowedWindows[w].shiftType) {
+            allowed = true;
+            break;
+          }
+        }
+        if (allowed) break;
+      }
     }
   }
   if (!allowed) {
