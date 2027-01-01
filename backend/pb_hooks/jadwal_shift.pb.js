@@ -40,9 +40,9 @@ routerAdd(
       const diffDays = Math.round((targetMs - anchorMs) / 86400000);
       const mod = ((diffDays % 6) + 6) % 6;
       const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
-      if (groupId === "grup_a") return cycle[mod];
-      if (groupId === "grup_b") return cycle[(mod + 2) % 6];
-      if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+      if (groupId === "grup_a") return cycle[(mod + 4) % 6];
+      if (groupId === "grup_b") return cycle[mod];
+      if (groupId === "grup_c") return cycle[(mod + 2) % 6];
       return "off";
     }
 
@@ -531,9 +531,9 @@ onRecordCreateRequest((e) => {
     const diffDays = Math.round((targetMs - anchorMs) / 86400000);
     const mod = ((diffDays % 6) + 6) % 6;
     const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
-    if (groupId === "grup_a") return cycle[mod];
-    if (groupId === "grup_b") return cycle[(mod + 2) % 6];
-    if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+    if (groupId === "grup_a") return cycle[(mod + 4) % 6];
+    if (groupId === "grup_b") return cycle[mod];
+    if (groupId === "grup_c") return cycle[(mod + 2) % 6];
     return "off";
   }
 
@@ -747,9 +747,9 @@ onRecordUpdateRequest((e) => {
     const diffDays = Math.round((targetMs - anchorMs) / 86400000);
     const mod = ((diffDays % 6) + 6) % 6;
     const cycle = ["pagi", "pagi", "malam", "malam", "off", "off"];
-    if (groupId === "grup_a") return cycle[mod];
-    if (groupId === "grup_b") return cycle[(mod + 2) % 6];
-    if (groupId === "grup_c") return cycle[(mod + 4) % 6];
+    if (groupId === "grup_a") return cycle[(mod + 4) % 6];
+    if (groupId === "grup_b") return cycle[mod];
+    if (groupId === "grup_c") return cycle[(mod + 2) % 6];
     return "off";
   }
 
